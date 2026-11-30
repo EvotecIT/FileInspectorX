@@ -37,12 +37,11 @@
 
     <ItemGroup Condition=" '$(TargetFramework)' == 'net472' ">
         <PackageReference Include="System.Memory" Version="4.6.3" />
-        <PackageReference Include="System.IO.Compression" Version="4.3.0" />
+        <Reference Include="System.IO.Compression" />
     </ItemGroup>
 
     <ItemGroup Condition=" '$(TargetFramework)' == 'netstandard2.0' ">
         <PackageReference Include="System.Memory" Version="4.6.3" />
-        <PackageReference Include="System.IO.Compression" Version="4.3.0" />
     </ItemGroup>
 
     <!-- Authenticode requires SignedCms + ASN.1; reference for all TFMs we target -->
