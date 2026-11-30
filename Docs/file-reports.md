@@ -27,7 +27,7 @@ check `SchemaVersion` before interpreting a saved report. `Outcome` is partial w
 either existing analysis or the content reader is limited. A detected type is not
 structural validation, and successful completion is not a safety verdict.
 
-On .NET 8, the inbox `System.Text.Json` reflection serializer can save and read
+On .NET 10, the inbox `System.Text.Json` reflection serializer can save and read
 `InspectionReport` while preserving immutable stage outcomes and optional metrics.
 The local application's JSON uses camel-case properties and string enums. Use
 `JsonSerializerDefaults.Web` with `JsonStringEnumConverter` when reading those
@@ -90,7 +90,7 @@ to its original position; forward-only input consumes the remaining content. The
 caller's stream stays open.
 
 The snapshot stays in memory up to `MaxMemorySnapshotBytes`. Beyond that threshold,
-the .NET 8 build creates an exclusive temporary file with owner-only permissions
+the .NET 10 build creates an exclusive temporary file with owner-only permissions
 on Unix; Windows uses the selected directory's inherited ACL. The file is deleted on close,
 including cancellation or failed capture. `SnapshotDirectory` must already exist;
 null uses the host's temporary directory. The .NET Standard and .NET Framework
@@ -132,7 +132,7 @@ the existing `Analysis` section retains its own detection and analyzer settings.
 Oversized input throws `InspectionInputSizeLimitException`; cancellation propagates. Bounded
 omissions appear in content or region issues and make coverage partial.
 
-For a larger local input on .NET 8, configure the input and snapshot budgets explicitly:
+For a larger local input on .NET 10, configure the input and snapshot budgets explicitly:
 
 ```csharp
 var report = FileInspector.AnalyzeReport("video.mp4", new InspectionReportOptions {
@@ -147,7 +147,7 @@ that captured stream. Raising a library budget does not raise the local applicat
 64 MiB upload limit.
 
 Reports force certificate chain checks offline, including signers inside archives.
-On .NET 8, issuer downloads are disabled and trust depends on locally available
+On .NET 10, issuer downloads are disabled and trust depends on locally available
 certificates. On older targets, offline chain trust remains unknown and the report
 records `cert:offline-chain-validation-unavailable`. Envelope signature verification
 and certificate metadata remain available; neither establishes package integrity.
@@ -301,7 +301,7 @@ dotnet run --project FileInspectorX.Web -- --Port 5088 --DataDirectory ./local-c
 Open the private link printed at startup. Its fragment contains a random access
 token for this running instance; keep the link private. The browser clears the
 fragment and retains access in its tab session. Restarting the host invalidates
-the old link. The application uses the .NET 8 runtime and includes the selected
+the old link. The application uses the .NET 10 runtime and includes the selected
 OfficeIMO adapter and its native owners; it needs no ASP.NET shared framework. It accepts raw
 uploads, queues work, and exposes searchable reports. Names and file-derived text
 are rendered as text; they cannot introduce markup into the page.
