@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFrameworks>net8.0;net472;netstandard2.0</TargetFrameworks>
+        <TargetFrameworks>net10.0;net472;netstandard2.0</TargetFrameworks>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <LangVersion>latest</LangVersion>
@@ -24,7 +24,7 @@
 
     <!-- Avoid building net472 on non-Windows agents where reference assemblies are unavailable -->
     <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">
-        <TargetFrameworks>net8.0;netstandard2.0</TargetFrameworks>
+        <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
     </PropertyGroup>
 
     <ItemGroup>
@@ -47,13 +47,13 @@
 
     <!-- Authenticode requires SignedCms + ASN.1; reference for all TFMs we target -->
     <ItemGroup>
-        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
-        <PackageReference Include="System.Formats.Asn1" Version="11.0.0" />
+        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+        <PackageReference Include="System.Formats.Asn1" Version="10.0.15" />
     </ItemGroup>
 
     <ItemGroup Condition=" '$(TargetFramework)' == 'net472' ">
-        <PackageReference Update="System.Security.Cryptography.Pkcs" Version="11.0.0" />
-        <PackageReference Update="System.Formats.Asn1" Version="11.0.0" />
+        <PackageReference Update="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+        <PackageReference Update="System.Formats.Asn1" Version="10.0.15" />
     </ItemGroup>
 
     <ItemGroup>

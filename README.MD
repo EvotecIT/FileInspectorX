@@ -49,6 +49,8 @@ dotnet add package FileInspectorX.OfficeIMO
 
 ### PowerShell (Module)
 
+The module supports Windows PowerShell 5.1 and PowerShell 7.6 or later.
+
 ```powershell
 Install-Module FileInspectorX -Scope CurrentUser
 Import-Module FileInspectorX
@@ -357,7 +359,7 @@ both to inspect a package. This reads metadata without installing or executing i
 | `.appx` / `.msix` | Identity name, publisher, version, capabilities and extensions from `AppxManifest.xml` | Windows, Linux or macOS |
 | `.vsix` | Extension identity, publisher, version and display name from `extension.vsixmanifest` | Windows, Linux or macOS |
 
-The native MSI reader is available in the Windows `net8.0` and `net472` builds, including the
+The native MSI reader is available in the Windows `net10.0` and `net472` builds, including the
 PowerShell module. The `netstandard2.0` build does not include native MSI parsing.
 
 MSI database inspection is independent of the package's target architecture: x86, x64 and ARM64
