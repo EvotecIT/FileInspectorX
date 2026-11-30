@@ -95,7 +95,7 @@ Build-Module -ModuleName 'FileInspectorX' {
         NETProjectName                    = 'FileInspectorX.PowerShell'
         NETBinaryModule                   = 'FileInspectorX.PowerShell.dll'
         NETConfiguration                  = 'Release'
-        NETFramework                      = 'net472', 'net8.0'
+        NETFramework                      = 'net472', 'net10.0'
         NETHandleRuntimes                 = $true
         DotSourceLibraries                = $true
         NETSearchClass                    = 'FileInspectorX.PowerShell.CmdletGetFileInsight'

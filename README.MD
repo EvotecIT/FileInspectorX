@@ -29,7 +29,7 @@
 
 ## What it's all about
 
-FileInspectorX is a library for content type detection (magic bytes + heuristics) and lightweight analysis (containers, PDFs, PE triage, text/script cues) across .NET 8, .NET Standard 2.0 and .NET Framework 4.7.2. A thin PowerShell module provides pipeline‑friendly cmdlets with reusable typed views.
+FileInspectorX is a library for content type detection (magic bytes + heuristics) and lightweight analysis (containers, PDFs, PE triage, text/script cues) across .NET 10, .NET Standard 2.0 and .NET Framework 4.7.2. A thin PowerShell module provides pipeline‑friendly cmdlets with reusable typed views.
 
 ## Install
 
@@ -48,6 +48,8 @@ dotnet add package FileInspectorX.OfficeIMO
 ```
 
 ### PowerShell (Module)
+
+The module supports Windows PowerShell 5.1 and PowerShell 7.6 or later.
 
 ```powershell
 Install-Module FileInspectorX -Scope CurrentUser
@@ -129,7 +131,7 @@ process-memory bound. The base `FileInspectorX` package remains independent of O
 
 The default input limit is 64 MiB with 64 Ki characters of text per reader. Larger
 configured inputs can spill their captured snapshot to a private temporary file using
-the .NET 8 build or a Windows host. Extraction, nesting and region hashing have
+the .NET 10 build or a Windows host. Extraction, nesting and region hashing have
 separate finite budgets. Oversized or unreadable input throws; batch APIs retain those failures as
 diagnostics. Filesystem enrichment is unavailable for the portable snapshot. See
 the [report and local service guide](Docs/file-reports.md).
@@ -140,7 +142,7 @@ Get-FileInsight -LiteralPath './sample[1].txt' -View Detection -DisableMagika
 Get-FileInsight -LiteralPath './sample[1].docx' -View Report -ReportReader Builtin -DisableMagika
 ```
 
-The [local report application](FileInspectorX.Web) runs on .NET 8 using its included
+The [local report application](FileInspectorX.Web) runs on .NET 10 using its included
 HTTP and JSON APIs. It provides uploads, a bounded analysis queue with child workers,
 hash lookup, text search, JSON export and related files with comparison evidence.
 It displays extraction profiles, logical document units, diagnostics, omissions,
@@ -251,7 +253,7 @@ The integration is typed end to end: `MagikaContentClassifier` implements
 the deterministic detector always runs before learned arbitration. Optional hosts compile the
 Magika construction path in only when their feature property is enabled; they do not discover
 the provider through reflection. Embedded model metadata uses a source-generated JSON context.
-A packaged `net8.0` consumer has also been published and executed successfully with Native AOT.
+An earlier packaged `net8.0` consumer was published and executed successfully with Native AOT.
 
 The normal PowerShell module bundles the model and native ONNX Runtime companions. Deployment
 size depends on the runtime version and the platforms included. For a .NET application that uses
@@ -357,7 +359,7 @@ both to inspect a package. This reads metadata without installing or executing i
 | `.appx` / `.msix` | Identity name, publisher, version, capabilities and extensions from `AppxManifest.xml` | Windows, Linux or macOS |
 | `.vsix` | Extension identity, publisher, version and display name from `extension.vsixmanifest` | Windows, Linux or macOS |
 
-The native MSI reader is available in the Windows `net8.0` and `net472` builds, including the
+The native MSI reader is available in the Windows `net10.0` and `net472` builds, including the
 PowerShell module. The `netstandard2.0` build does not include native MSI parsing.
 
 MSI database inspection is independent of the package's target architecture: x86, x64 and ARM64
@@ -847,7 +849,7 @@ Console.WriteLine($"privKeys={s?.PrivateKeyCount} jwt={s?.JwtLikeCount} keyPat={
 
 ## Platforms & AOT
 
-- .NET 8, .NET Standard 2.0, .NET Framework 4.7.2
+- .NET 10, .NET Standard 2.0, .NET Framework 4.7.2
 - NativeAOT friendly; WinVerifyTrust runs only on Windows
 
 ## Build

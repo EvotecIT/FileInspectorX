@@ -96,19 +96,19 @@ namespace FileInspectorX.PowerShell
 
         private static void Load(string path)
         {
-#if NET8_0_OR_GREATER
+#if NET10_0_OR_GREATER
             _nativeHandle = NativeLibrary.Load(path);
 #else
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 throw new PlatformNotSupportedException(
-                    "Magika native loading on Linux and macOS requires the net8.0 PowerShell module build.");
+                    "Magika native loading on Linux and macOS requires the net10.0 PowerShell module build.");
             _nativeHandle = LoadLibraryWindows(path);
 #endif
             if (_nativeHandle == IntPtr.Zero)
                 throw new InvalidOperationException("The Magika ONNX native runtime could not be loaded.");
         }
 
-#if !NET8_0_OR_GREATER
+#if !NET10_0_OR_GREATER
         [DllImport("kernel32", EntryPoint = "LoadLibraryW", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr LoadLibraryWindows(string path);
 #endif

@@ -38,7 +38,7 @@ public static partial class FileInspector
                         // Fall back to DER import below when PEM parsing is unavailable or rejects the block.
                     }
 #endif
-                    cert = new X509Certificate2(derBytes);
+                    cert = LoadStandaloneCertificate(derBytes);
                     return cert != null;
                 }
             }
@@ -48,10 +48,19 @@ public static partial class FileInspector
                 return false;
             }
 
-            cert = new X509Certificate2(rawBytes);
+            cert = LoadStandaloneCertificate(rawBytes);
             return cert != null;
         }
         catch { return false; }
+    }
+
+    private static X509Certificate2 LoadStandaloneCertificate(byte[] data)
+    {
+#if NET9_0_OR_GREATER
+        return X509CertificateLoader.LoadCertificate(data);
+#else
+        return new X509Certificate2(data);
+#endif
     }
 
     private static int GetCertificateParseReadBudgetBytes()

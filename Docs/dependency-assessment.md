@@ -63,7 +63,7 @@ Native and package tests establish the selected workflows, finite limits, payloa
 lifetime and report mapping. Synthetic files do not establish every producer's
 interoperability or visual fidelity. Physical Office acceptance, unsupported fonts,
 platform behavior, package publication and installed user versions remain separate
-evidence. Qualify .NET Framework, PowerShell, .NET 8 and any trimming/AOT or native
+evidence. Qualify .NET Framework, PowerShell, .NET 10 and any trimming/AOT or native
 host separately.
 
 Local source and private candidate packages are distinct from public availability.

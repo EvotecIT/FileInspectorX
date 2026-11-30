@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
         <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`Windows`))' ">
-            netstandard2.0;net472;net8.0
+            netstandard2.0;net472;net10.0
         </TargetFrameworks>
         <TargetFrameworks
             Condition=" '$([MSBuild]::IsOsPlatform(`OSX`))'  Or '$([MSBuild]::IsOsPlatform(`Linux`))' ">
-            net8.0
+            net10.0
         </TargetFrameworks>
         <Title>FileInspectorX PowerShell Module</Title>
         <Description>PowerShell module for the FileInspectorX library. Exposes thin cmdlets over
@@ -111,7 +111,7 @@
     <Target Name="CopyMagikaNativeRuntimesToPublishOutput"
             AfterTargets="Publish"
             Condition="'$(IncludeMagika)' == 'true'">
-        <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+        <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
             <MagikaPublishNativeRuntime Include="$(PkgMicrosoft_ML_OnnxRuntime)\runtimes\linux-arm64\native\libonnxruntime.so">
                 <RelativePath>runtimes/linux-arm64/native/libonnxruntime.so</RelativePath>
             </MagikaPublishNativeRuntime>
