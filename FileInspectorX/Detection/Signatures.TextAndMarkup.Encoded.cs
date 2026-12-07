@@ -184,7 +184,8 @@ internal static partial class Signatures
                 {
                     // Avoid trivial JSON with many base64-like tokens by requiring some '=' padding or long continuous chunk
                     bool acceptRaw = eq > 0 || urlSafe > 0 || (maxContig >= 256 && (allowed >= (int)(total * 0.98)));
-                    if (acceptRaw && LooksLikeStandaloneBase64(head.Slice(0, limit), allowSeparatedGroups: ctx.Decl == "b64"))
+                    bool completeProbe = ctx.CompleteHead && limit == head.Length;
+                    if (acceptRaw && LooksLikeStandaloneBase64(head.Slice(0, limit), completeProbe, allowSeparatedGroups: ctx.Decl == "b64"))
                     {
                         string variant = urlSafe > 0 ? "urlsafe" : (eq > 0 ? "padded" : "raw");
                         result = new ContentTypeDetectionResult { Extension = "b64", MimeType = "application/base64", Confidence = "Low", Reason = "text:base64", ReasonDetails = variant };
@@ -195,7 +196,7 @@ internal static partial class Signatures
         }
 
         // Large hex dump (continuous hex digits possibly with spaces/newlines)
-        int hexProbeLength = Math.Min(head.Length, OperationSettings.EncodedBase64ProbeChars);
+        int hexProbeLength = Math.Max(0, Math.Min(head.Length, OperationSettings.EncodedBase64ProbeChars));
         if (!scriptCues && !looksLogLike && LooksLikeStandaloneHex(head.Slice(0, hexProbeLength)))
         {
             result = new ContentTypeDetectionResult { Extension = "hex", MimeType = "text/plain", Confidence = "Low", Reason = "text:hex" };
@@ -217,10 +218,10 @@ internal static partial class Signatures
             if (!IsHex((char)value)) return false;
             hex++;
         }
-        return hex >= OperationSettings.EncodedHexMinChars;
+        return hex > 0 && hex >= OperationSettings.EncodedHexMinChars;
     }
 
-    private static bool LooksLikeStandaloneBase64(ReadOnlySpan<byte> sample, bool allowSeparatedGroups)
+    private static bool LooksLikeStandaloneBase64(ReadOnlySpan<byte> sample, bool completeProbe, bool allowSeparatedGroups)
     {
         int dataCharacters = 0;
         int padding = 0;
@@ -251,8 +252,8 @@ internal static partial class Signatures
             dataCharacters++;
         }
 
-        // An unpadded sample can end mid-quantum at the probe boundary. Once
-        // padding starts, its total must be consistent with the final quantum.
-        return padding == 0 || (dataCharacters & 3) == 4 - padding;
+        int finalGroup = dataCharacters & 3;
+        return padding == 0 ? !completeProbe || finalGroup != 1 :
+            finalGroup == 4 - padding || (!completeProbe && finalGroup == 2 && padding == 1);
     }
 }

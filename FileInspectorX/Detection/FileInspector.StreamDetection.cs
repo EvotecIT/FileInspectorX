@@ -315,7 +315,7 @@ public static partial class FileInspector
             }
         }
 
-        if (Signatures.TryMatchText(src, out var text, declaredExtension)) {
+        if (Signatures.TryMatchText(src, out var text, declaredExtension, completeInput: completeLength == src.Length)) {
             var enriched = Enrich(text, src, stream, options);
             var deterministic = ApplyDeclaredBias(enriched, declaredExtension);
             using var completeTextSample = nonSeekableEof ? new MemoryReadStream(srcMemory) : null;

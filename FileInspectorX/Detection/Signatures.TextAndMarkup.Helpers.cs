@@ -32,13 +32,13 @@ internal static partial class Signatures
     }
 
     private static int Count(ReadOnlySpan<byte> l, byte ch) { int c = 0; for (int i = 0; i < l.Length; i++) if (l[i] == ch) c++; return c; }
-    private static (string? Csv, string? Tsv, bool PipeAssignments) GetDelimitedEvidence(ReadOnlySpan<byte> head)
+    private static (string? Csv, string? Tsv, bool PipeAssignments) GetDelimitedEvidence(ReadOnlySpan<byte> head, bool declaredCsv)
     {
         var comma = InspectDelimiter(head, (byte)',');
         var semicolon = InspectDelimiter(head, (byte)';');
         var pipe = InspectDelimiter(head, (byte)'|');
         var tab = InspectDelimiter(head, (byte)'\t');
-        string? csv = comma.Repeated || semicolon.Repeated || pipe.Repeated ? "csv:delimiter-repeat-2lines" :
+        string? csv = comma.Repeated || semicolon.Repeated || pipe.Repeated || (declaredCsv && pipe.Assignments) ? "csv:delimiter-repeat-2lines" :
             comma.Single || semicolon.Single ? "csv:single-line" : null;
         string? tsv = tab.Repeated ? "tsv:tabs-2lines" : tab.Single ? "tsv:single-line" : null;
         // A delimiter inside a field quoted under the other delimiter can look repeated.
@@ -46,7 +46,7 @@ internal static partial class Signatures
         bool quotedCsv = comma.Quoted || semicolon.Quoted || pipe.Repeated && pipe.Quoted;
         if (!quotedCsv && (tab.Quoted || tab.Repeated)) csv = null;
         if (quotedCsv && !tab.Quoted) tsv = null;
-        return (csv, tsv, pipe.Assignments);
+        return (csv, tsv, pipe.Assignments && !declaredCsv);
     }
 
     private static (bool Repeated, bool Single, bool Quoted, bool Assignments) InspectDelimiter(ReadOnlySpan<byte> head, byte delimiter)
@@ -61,20 +61,30 @@ internal static partial class Signatures
             var third = TakeDelimitedRecord(remaining, delimiter, out _, out int thirdCount, out _);
             repeated = thirdCount > 0 || TrimBytes(third).IsEmpty;
         }
-        bool assignments = repeated && delimiter == (byte)'|' && !firstQuoted && !secondQuoted &&
-            HasAssignmentBeforePipe(first) && HasAssignmentBeforePipe(second);
+        bool assignments = repeated && delimiter == (byte)'|' && firstCount == 1 && secondCount == 1 &&
+            !firstQuoted && !secondQuoted &&
+            HasNumericPipeAssignment(first) && HasNumericPipeAssignment(second);
         bool single = second.IsEmpty && firstCount >= 2 && LooksLikeSingleLineDelimitedRecord(first, delimiter);
         return (repeated && !assignments, single, (repeated || single) && (firstQuoted || secondQuoted), assignments);
     }
 
-    private static bool HasAssignmentBeforePipe(ReadOnlySpan<byte> line)
+    private static bool HasNumericPipeAssignment(ReadOnlySpan<byte> line)
     {
         int equals = line.IndexOf((byte)'=');
         int pipe = line.IndexOf((byte)'|');
         if (equals < 1 || pipe <= equals + 1 || !char.IsLetter((char)line[0])) return false;
         foreach (byte value in line.Slice(0, equals))
             if (!char.IsLetterOrDigit((char)value) && value is not ((byte)' ' or (byte)'_' or (byte)'-' or (byte)'.')) return false;
-        return true;
+        return IsUnsignedInteger(TrimBytes(line.Slice(equals + 1, pipe - equals - 1))) &&
+               IsUnsignedInteger(TrimBytes(line.Slice(pipe + 1)));
+
+        static bool IsUnsignedInteger(ReadOnlySpan<byte> value)
+        {
+            if (value.IsEmpty) return false;
+            foreach (byte digit in value)
+                if (!IsDigit(digit)) return false;
+            return true;
+        }
     }
 
     private static ReadOnlySpan<byte> TakeDelimitedRecord(ReadOnlySpan<byte> sample, byte delimiter, out ReadOnlySpan<byte> rest, out int count, out bool hasQuotedFields)
@@ -449,11 +459,21 @@ internal static partial class Signatures
             int marker = lower.IndexOf('<');
             if (marker < 0) return false;
             var tag = lower.Slice(marker);
-            if (tag.StartsWith("<!--".AsSpan(), StringComparison.Ordinal))
+            if (tag.StartsWith("<?".AsSpan(), StringComparison.Ordinal))
             {
-                int commentEnd = tag.Slice(4).IndexOf("-->".AsSpan());
-                if (commentEnd < 0) return false;
-                lower = tag.Slice(commentEnd + 7);
+                int instructionEnd = tag.Slice(2).IndexOf("?>".AsSpan());
+                if (instructionEnd < 0) return false;
+                lower = tag.Slice(instructionEnd + 4);
+                continue;
+            }
+            bool comment = tag.StartsWith("<!--".AsSpan(), StringComparison.Ordinal);
+            bool cdata = tag.StartsWith("<![cdata[".AsSpan(), StringComparison.Ordinal);
+            if (comment || cdata)
+            {
+                int start = comment ? 4 : 9;
+                int end = tag.Slice(start).IndexOf((comment ? "-->" : "]]>").AsSpan());
+                if (end < 0) return false;
+                lower = tag.Slice(start + end + 3);
                 continue;
             }
             if (tag.Length > startTag.Length && tag.StartsWith(startTag.AsSpan(), StringComparison.Ordinal) &&
@@ -704,7 +724,9 @@ internal static partial class Signatures
         if (newline < 0) return false;
         var separator = TrimBytes(head.Slice(5, newline - 5));
         int endOfAddress = separator.IndexOf((byte)' ');
-        if (endOfAddress < 1 || separator.Slice(0, endOfAddress).IndexOf((byte)'@') <= 0) return false;
+        if (endOfAddress < 1) return false;
+        var sender = separator.Slice(0, endOfAddress);
+        if (sender.IndexOf((byte)'@') <= 0 && !sender.SequenceEqual("MAILER-DAEMON"u8)) return false;
 
         return DateTime.TryParseExact(Utf8(separator.Slice(endOfAddress + 1)), "ddd MMM d HH:mm:ss yyyy",
                    CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _) &&

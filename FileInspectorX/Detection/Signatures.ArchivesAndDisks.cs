@@ -232,7 +232,9 @@ internal static partial class Signatures {
         if (!valid) return false;
         result = new ContentTypeDetectionResult {
             Extension = "tar", MimeType = "application/x-tar", Confidence = "Medium",
-            Reason = complete ? "tar:v7-checksummed-headers" : "tar:v7-sampled-headers"
+            Reason = complete ? "tar:v7-checksummed-headers" : "tar:v7-sampled-headers",
+            ValidationStatus = complete ? null : "skipped",
+            ValidationIssues = complete ? Array.Empty<string>() : new[] { "tar:validation-size-limit" }
         };
         return true;
     }

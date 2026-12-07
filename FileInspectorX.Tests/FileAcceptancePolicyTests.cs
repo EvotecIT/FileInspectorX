@@ -24,6 +24,23 @@ public sealed class FileAcceptancePolicyTests
     }
 
     [Fact]
+    public void RdfXmlRootWithoutStructuralValidationCannotPassAcceptance()
+    {
+        const string fileName = "inventory.rdf";
+        var xml = Encoding.UTF8.GetBytes("<g:RDF xmlns:g='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><inventory></g:RDF>");
+        var options = new FileInspector.DetectionOptions {
+            Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = 0 }
+        };
+
+        var analysis = FileInspector.Inspect(xml, options, fileName);
+        var result = FileInspector.EvaluateAcceptance(analysis, fileName);
+
+        Assert.Equal("application/rdf+xml", analysis.Detection?.MimeType);
+        Assert.Equal(StructuredValidationOutcome.Skipped, analysis.Detection?.StructuredValidation);
+        Assert.NotEqual(FileAcceptanceDecision.Accepted, result.Decision);
+    }
+
+    [Fact]
     public void RecognizedCompleteTextIsAcceptedUnderTheSelectedPolicy()
     {
         var analysis = Inspect("A normal message for the recipient.\n", "message.txt");

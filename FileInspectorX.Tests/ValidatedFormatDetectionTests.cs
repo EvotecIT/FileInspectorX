@@ -60,6 +60,28 @@ public sealed class ValidatedFormatDetectionTests
         return archive;
     }
 
+    [Fact]
+    public void V7TarWithAnUnexaminedTailCannotPassAcceptance()
+    {
+        byte[] archive = V7Tar();
+        Array.Resize(ref archive, archive.Length + 8192);
+        archive[archive.Length - 1] = 0xff;
+        var options = new FileInspector.DetectionOptions {
+            Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = 4096 }
+        };
+
+        var analysis = FileInspector.Inspect(archive, options, "inventory.tar");
+        var verdict = FileInspector.EvaluateAcceptance(analysis, "inventory.tar");
+
+        Assert.Equal("tar", analysis.Detection?.Extension);
+        Assert.Equal(StructuredValidationOutcome.Skipped, analysis.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Rejected, verdict.Decision);
+        Assert.Contains("file-policy:resource-limit", verdict.Reasons);
+        var relaxed = FileInspector.EvaluateAcceptance(analysis, "inventory.tar", new FileAcceptanceOptions { RejectResourceLimits = false });
+        Assert.Equal(FileAcceptanceDecision.Incomplete, relaxed.Decision);
+        Assert.Contains("file-policy:inspection-incomplete", relaxed.Reasons);
+    }
+
     [Theory]
     [MemberData(nameof(ValidSamples))]
     public void StructurallyValidatedFormatsHaveParityAcrossBytesStreamAndPath(string extension, byte[] bytes, int _, string expectedConfidence)

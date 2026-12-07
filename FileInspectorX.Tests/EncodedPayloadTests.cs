@@ -4,6 +4,19 @@ namespace FileInspectorX.Tests;
 
 public class EncodedPayloadTests {
     [Fact]
+    public void Base64ProbeCanEndBetweenFinalPaddingCharacters()
+    {
+        string encoded = Convert.ToBase64String(new byte[3070]).Insert(4094, "\n");
+        var options = new FileInspector.DetectionOptions {
+            Settings = InspectionSettings.CaptureDefaults() with { HeaderReadBytes = 4096 }
+        };
+
+        var result = FileInspector.Detect(System.Text.Encoding.ASCII.GetBytes(encoded), options);
+
+        Assert.Equal("b64", result?.Extension);
+    }
+
+    [Fact]
     public void Base64_Encoded_Exe_Inner_Detected()
     {
         var p = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".txt");

@@ -131,7 +131,7 @@ internal static partial class Signatures
 
         if (!logCues && !scriptCues)
         {
-            var (csv, tsv, pipeAssignments) = GetDelimitedEvidence(head);
+            var (csv, tsv, pipeAssignments) = GetDelimitedEvidence(head, declaredCsv: ctx.Decl == "csv");
             if (csv != null && (csv != "csv:single-line" || tsv != "tsv:tabs-2lines"))
             {
                 result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = csv };

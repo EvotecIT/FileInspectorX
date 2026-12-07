@@ -104,8 +104,14 @@ public static partial class FileInspector
 
     private static void TryValidateStructuredTextWithBudget(Stream? stream, ContentTypeDetectionResult? det, bool skipAdmxAdml, string? declaredExtension = null)
     {
-        if (stream == null || det == null) return;
-        if (!stream.CanSeek) return;
+        if (det == null) return;
+        bool rdfXml = string.Equals(det.MimeType, Signatures.RdfXmlMime, StringComparison.Ordinal);
+        if (stream?.CanSeek != true)
+        {
+            if (rdfXml && det.StructuredValidation == StructuredValidationOutcome.NotAttempted)
+                MarkStructuredValidationSkipped(det, "xml:validation-incomplete");
+            return;
+        }
 
         var ext = (det.Extension ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
         if (string.IsNullOrEmpty(ext)) return;
@@ -129,7 +135,7 @@ public static partial class FileInspector
         bool jsonLines = ext == "ndjson" || tryDeclaredLines;
         bool knownJson = ext is "json" or "ndjson";
         bool validateJson = knownJson || tryDeclaredJson || jsonLines;
-        string? knownFormat = knownJson ? "json" : tryXmlSubtype && ext == "xml" ? "xml" : null;
+        string? knownFormat = knownJson ? "json" : (tryXmlSubtype || rdfXml) && ext == "xml" ? "xml" : null;
         if (!tryDeclaredLines && !tryXmlSubtype && ext is ("xml" or "json" or "ndjson") &&
             det.StructuredValidation == StructuredValidationOutcome.Passed)
             return;
@@ -184,7 +190,7 @@ public static partial class FileInspector
         }
 
         bool complete = len > 0 && n >= len;
-        if ((validateJson || tryXmlSubtype) && !complete)
+        if ((validateJson || tryXmlSubtype || rdfXml) && !complete)
         {
             if (knownFormat != null)
                 MarkStructuredValidationSkipped(det, knownFormat + (budgetLimited ? ":validation-size-limit" : ":validation-incomplete"));

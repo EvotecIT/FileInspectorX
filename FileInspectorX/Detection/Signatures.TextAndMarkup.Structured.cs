@@ -2,7 +2,7 @@ namespace FileInspectorX;
 
 internal static partial class Signatures
 {
-    private static bool TryDetectStructuredText(in TextContext ctx, out ContentTypeDetectionResult? result)
+    private static bool TryDetectStructuredText(in TextContext ctx, bool email, out ContentTypeDetectionResult? result)
     {
         result = null;
         var head = ctx.Head;
@@ -195,20 +195,6 @@ internal static partial class Signatures
             if (ContainsAsciiArmorBlock(l, "openssh private key", "openssh private key", skipMarkdownFenced)) { result = new ContentTypeDetectionResult { Extension = "key", MimeType = "application/x-openssh-key", Confidence = "Medium", Reason = "text:openssh-key" }; return true; }
         }
 
-        // A mail envelope can identify a message before its body matches YAML or TOML.
-        // Short header blocks still share syntax with settings and need lower precedence.
-        if (LooksLikeMboxText(head))
-        {
-            result = new ContentTypeDetectionResult { Extension = "mbox", MimeType = "application/mbox", Confidence = "Medium", Reason = "text:mbox" };
-            return true;
-        }
-        bool email = LooksLikeEmailText(head, out bool hasMailEnvelope);
-        if (hasMailEnvelope)
-        {
-            result = new ContentTypeDetectionResult { Extension = "eml", MimeType = "message/rfc822", Confidence = "Low", Reason = "text:eml" };
-            return true;
-        }
-
         // YAML (document start) or refined key:value heuristics — guarded to avoid PEM/PGP collisions handled above.
         // Do not classify as YAML if strong PowerShell cues are present unless YAML structure is strong.
         {
@@ -341,6 +327,23 @@ internal static partial class Signatures
         }
 
         return false;
+    }
+
+    // Strong envelope evidence identifies the whole message before body encodings.
+    // Short header-like blocks remain a fallback after other text formats.
+    private static bool TryDetectMailEnvelope(ReadOnlySpan<byte> head, out bool email, out ContentTypeDetectionResult? result)
+    {
+        email = false;
+        if (LooksLikeMboxText(head))
+        {
+            result = new ContentTypeDetectionResult { Extension = "mbox", MimeType = "application/mbox", Confidence = "Medium", Reason = "text:mbox" };
+            return true;
+        }
+        email = LooksLikeEmailText(head, out bool hasMailEnvelope);
+        result = hasMailEnvelope
+            ? new ContentTypeDetectionResult { Extension = "eml", MimeType = "message/rfc822", Confidence = "Low", Reason = "text:eml" }
+            : null;
+        return hasMailEnvelope;
     }
 
     private static bool ContainsAsciiArmorBlock(string lower, string beginLabel, string endLabel, bool skipMarkdownFenced)

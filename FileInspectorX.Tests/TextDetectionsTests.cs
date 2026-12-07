@@ -4,11 +4,14 @@ namespace FileInspectorX.Tests;
 
 public class TextDetectionsTests {
     [Theory]
-    [InlineData("2031.283.06:09:10.12;station opened\n2031.283.06:09:11.05;antenna,ready\n2031.283.06:09:11.32;sample,1,2,3\n", "log", "text/plain")]
-    [InlineData("lobby=1|2\nwarehouse=3|4\nworkshop=5|6\n", "txt", "text/plain")]
-    public void TextRecordsAreNotMisidentifiedAsCsv(string text, string expectedExtension, string expectedMime)
+    [InlineData("2031.283.06:09:10.12;station opened\n2031.283.06:09:11.05;antenna,ready\n2031.283.06:09:11.32;sample,1,2,3\n", null, "log", "text/plain")]
+    [InlineData("lobby=1|2\nwarehouse=3|4\nworkshop=5|6\n", null, "txt", "text/plain")]
+    [InlineData("lobby=1|2\nwarehouse=3|4\nworkshop=5|6\n", "csv", "csv", "text/csv")]
+    [InlineData("shelf=A|count|location\nshelf=B|6|lobby\nshelf=C|8|warehouse\n", null, "csv", "text/csv")]
+    [InlineData("shelf=A|location\nshelf=B|lobby\nshelf=C|warehouse\n", null, "csv", "text/csv")]
+    public void ClassifiesTextRecordsByStructure(string text, string? declaredExtension, string expectedExtension, string expectedMime)
     {
-        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text));
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text), declaredExtension: declaredExtension);
 
         Assert.Equal(expectedExtension, result?.Extension);
         Assert.Equal(expectedMime, result?.MimeType);
@@ -50,6 +53,19 @@ public class TextDetectionsTests {
 
         Assert.Equal(extension, result?.Extension);
         Assert.Equal(mime, result?.MimeType);
+    }
+
+    [Theory]
+    [InlineData("", "eml")]
+    [InlineData("From report@example.invalid Wed Jun 11 08:09:10 2031\n", "mbox")]
+    [InlineData("From MAILER-DAEMON Wed Jun 11 08:09:10 2031\n", "mbox")]
+    public void MailWithQuotedPrintableBodyKeepsTheEnvelopeFormat(string separator, string extension)
+    {
+        string message = separator + "From: report@example.invalid\nTo: inventory@example.invalid\n" +
+                         "Date: Wed, 11 Jun 2031 08:09:10 +0000\nSubject: Monthly inventory\n" +
+                         "Content-Transfer-Encoding: quoted-printable\n\nShelf=20count=3A 12\n";
+
+        Assert.Equal(extension, FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(message))?.Extension);
     }
 
     [Theory]
@@ -118,10 +134,13 @@ public class TextDetectionsTests {
         Assert.Equal("text/html", result.MimeType);
     }
 
-    [Fact]
-    public void CommentedTitleDoesNotTurnAnXmlHeadElementIntoHtml()
+    [Theory]
+    [InlineData("<head><!-- <title>Draft</title> --><counter>3</counter></head>")]
+    [InlineData("<head><![CDATA[<title-template><title>Draft</title>]]><counter>3</counter></head>")]
+    [InlineData("<head><?render <title-draft><title>Draft</title> ?><counter>3</counter></head>")]
+    public void TitleOutsideMarkupDoesNotTurnAnXmlHeadElementIntoHtml(string xml)
     {
-        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes("<head><!-- <title>Draft</title> --><counter>3</counter></head>"), declaredExtension: "xml");
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(xml), declaredExtension: "xml");
 
         Assert.Equal("xml", result?.Extension);
     }
