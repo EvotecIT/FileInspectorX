@@ -600,8 +600,13 @@ public static partial class FileInspector
 
     private static bool CanLearnedPredictionFill(ContentTypeDetectionResult result, string? learnedExtension)
     {
-        if ((learnedExtension == "xml" && result.ReasonDetails == Signatures.EmbeddedXmlDeclaration) ||
-            (learnedExtension == "vbs" && result.ReasonDetails == Signatures.PipeAssignmentList)) return false;
+        string? incompatibleEvidence = learnedExtension switch
+        {
+            "xml" => Signatures.EmbeddedXmlDeclaration,
+            "vbs" => Signatures.PipeAssignmentList,
+            _ => null
+        };
+        if (incompatibleEvidence != null && result.ReasonDetails?.Split(';').Contains(incompatibleEvidence) == true) return false;
 
         if (string.IsNullOrWhiteSpace(result.Extension))
             return true;

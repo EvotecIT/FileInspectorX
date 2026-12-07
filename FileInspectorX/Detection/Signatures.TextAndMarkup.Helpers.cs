@@ -429,7 +429,7 @@ internal static partial class Signatures
                (HasOpeningHtmlTag(start, "<title") || HasOpeningHtmlTag(start, "<meta") || HasOpeningHtmlTag(start, "<link"));
     }
 
-    private const string RdfXmlNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    internal const string RdfXmlNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
     internal const string RdfXmlMime = "application/rdf+xml";
 
     private static bool LooksLikeRdfXml(string text, string? root)
@@ -476,10 +476,48 @@ internal static partial class Signatures
                 lower = tag.Slice(start + end + 3);
                 continue;
             }
-            if (tag.Length > startTag.Length && tag.StartsWith(startTag.AsSpan(), StringComparison.Ordinal) &&
-                IsTagNameBoundary(tag[startTag.Length])) return true;
-            lower = tag.Slice(1);
+            if (MatchesHtmlTag(tag, startTag)) return true;
+            if (tag.Length < 2 || !char.IsLetter(tag[1]))
+            {
+                lower = tag.Slice(1);
+                continue;
+            }
+            int tagEnd = FindHtmlTagEnd(tag);
+            if (tagEnd < 0) return false;
+            lower = tag.Slice(tagEnd + 1);
+
+            string? closing = MatchesHtmlTag(tag, "<script") ? "</script" : MatchesHtmlTag(tag, "<style") ? "</style" : null;
+            if (closing != null)
+            {
+                int close = lower.IndexOf(closing.AsSpan(), StringComparison.Ordinal);
+                while (close >= 0 && !MatchesHtmlTag(lower.Slice(close), closing))
+                {
+                    lower = lower.Slice(close + closing.Length);
+                    close = lower.IndexOf(closing.AsSpan(), StringComparison.Ordinal);
+                }
+                if (close < 0) return false;
+                lower = lower.Slice(close + closing.Length);
+            }
         }
+    }
+
+    private static bool MatchesHtmlTag(ReadOnlySpan<char> tag, string prefix) =>
+        tag.Length > prefix.Length && tag.StartsWith(prefix.AsSpan(), StringComparison.Ordinal) && IsTagNameBoundary(tag[prefix.Length]);
+
+    private static int FindHtmlTagEnd(ReadOnlySpan<char> tag)
+    {
+        char quote = '\0';
+        for (int i = 1; i < tag.Length; i++)
+        {
+            char current = tag[i];
+            if (quote != '\0')
+            {
+                if (current == quote) quote = '\0';
+            }
+            else if (current is '\'' or '"') quote = current;
+            else if (current == '>') return i;
+        }
+        return -1;
     }
 
     private static bool LooksIniSectionLine(ReadOnlySpan<byte> line)

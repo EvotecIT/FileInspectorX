@@ -43,12 +43,11 @@ public sealed class ValidatedFormatDetectionTests
         yield return Sample("vhdx", Vhdx(), 64 * 1024, "Medium");
     }
 
-    private static byte[] V7Tar()
+    private static byte[] V7Tar(int payloadSize = 128 * 1024, string name = "inventory.txt")
     {
-        const int payloadSize = 128 * 1024;
         var archive = new byte[512 + payloadSize + 1024];
         var header = new byte[512];
-        Encoding.ASCII.GetBytes("inventory.txt").CopyTo(header, 0);
+        Encoding.ASCII.GetBytes(name).CopyTo(header, 0);
         Encoding.ASCII.GetBytes("0000644").CopyTo(header, 100);
         Encoding.ASCII.GetBytes("0000000").CopyTo(header, 108);
         Encoding.ASCII.GetBytes("0000000").CopyTo(header, 116);
@@ -56,8 +55,50 @@ public sealed class ValidatedFormatDetectionTests
         Encoding.ASCII.GetBytes("00000000000").CopyTo(header, 136);
         TestHelpers.SealTarHeader(header);
         header.CopyTo(archive, 0);
-        Encoding.ASCII.GetBytes("shelf,quantity\n").CopyTo(archive, 512);
+        if (payloadSize > 0) Encoding.ASCII.GetBytes("shelf,quantity\n").CopyTo(archive, 512);
         return archive;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TarWithAPdfLikeEntryNameKeepsArchiveDetection(bool legacy)
+    {
+        const string name = " %PDF-1.6-report.txt";
+        using var buffer = new MemoryStream();
+        if (legacy) buffer.Write(V7Tar(0, name), 0, 1536);
+        else
+        {
+            InspectionIntegrityTests.WriteTarHeader(buffer, name);
+            buffer.Write(new byte[1024], 0, 1024);
+        }
+        var bytes = buffer.ToArray();
+
+        Assert.Equal("tar", FileInspector.Detect(bytes)?.Extension);
+        Assert.Equal("tar", FileInspector.Detect(buffer)?.Extension);
+    }
+
+    [Theory]
+    [InlineData(1536, StructuredValidationOutcome.Skipped)]
+    [InlineData(2048, StructuredValidationOutcome.NotAttempted)]
+    public void V7TarRecognitionDistinguishesUnexaminedAndExaminedEndBlocks(int budget, StructuredValidationOutcome validation)
+    {
+        var member = V7Tar(0);
+        var bytes = new byte[2048];
+        Buffer.BlockCopy(member, 0, bytes, 0, 512);
+        Buffer.BlockCopy(member, 0, bytes, 512, 512);
+        bytes[1536] = 0xff;
+        var options = new FileInspector.DetectionOptions {
+            Settings = InspectionSettings.CaptureDefaults() with { HeaderReadBytes = 512, DetectionReadBudgetBytes = budget }
+        };
+        using var stream = new MemoryStream(bytes, writable: false);
+
+        foreach (var result in new[] { FileInspector.Detect(bytes, options), FileInspector.Detect(stream, options) })
+        {
+            if (validation == StructuredValidationOutcome.Skipped) Assert.Equal("tar", result?.Extension);
+            else Assert.NotEqual("tar", result?.Extension);
+            Assert.Equal(validation, result?.StructuredValidation ?? StructuredValidationOutcome.NotAttempted);
+        }
     }
 
     [Fact]

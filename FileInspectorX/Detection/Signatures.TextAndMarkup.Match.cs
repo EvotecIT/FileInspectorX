@@ -243,7 +243,9 @@ internal static partial class Signatures
                 }
                 if (transcodeEnc == null && bomCharset == null)
                 {
-                    if (!TryStripSparseNuls(data, out var strippedBytes, out var strippedLength))
+                    int stripLength = Math.Min(data.Length, Math.Max(256, OperationSettings.DetectionReadBudgetBytes));
+                    completeInput &= stripLength == data.Length;
+                    if (!TryStripSparseNuls(data.Slice(0, stripLength), out var strippedBytes, out var strippedLength))
                         return false;
                     transcodeBytes = strippedBytes;
                     data = strippedBytes.AsSpan(0, strippedLength);
@@ -365,7 +367,6 @@ internal static partial class Signatures
     {
         strippedBytes = null;
         strippedLength = 0;
-        source = source.Slice(0, Math.Min(source.Length, Math.Max(256, OperationSettings.DetectionReadBudgetBytes)));
         int nulCount = 0;
         for (int i = 0; i < source.Length; i++)
         {
@@ -409,7 +410,8 @@ internal static partial class Signatures
         {
             int declaration = ctx.Head.IndexOf("\n<?xml"u8);
             if (declaration >= 0 && HasXmlDeclaration(ctx.Head.Slice(declaration + 1)))
-                result.ReasonDetails = EmbeddedXmlDeclaration;
+                result.ReasonDetails = string.IsNullOrEmpty(result.ReasonDetails) ? EmbeddedXmlDeclaration :
+                    result.ReasonDetails + ";" + EmbeddedXmlDeclaration;
         }
         result = AttachAlternatives(result, ctx.Head, ctx.HeadStr, ctx.HeadLower, ctx.Decl);
         return true;

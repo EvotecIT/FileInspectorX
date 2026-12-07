@@ -40,6 +40,23 @@ public sealed class FileAcceptancePolicyTests
         Assert.NotEqual(FileAcceptanceDecision.Accepted, result.Decision);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void RdfXmlValidationReadsOriginalBytes(bool invalidUtf8, bool utf16)
+    {
+        const string name = "inventory.rdf";
+        const string xml = "<g:RDF xmlns:g='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><inventory>X</inventory></g:RDF>";
+        byte[] bytes = utf16 ? Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(xml)).ToArray() : Encoding.UTF8.GetBytes(xml);
+        if (invalidUtf8) bytes[xml.IndexOf('X')] = 0xff;
+
+        var result = FileInspector.Inspect(bytes, new FileInspector.DetectionOptions(), name);
+
+        Assert.Equal("application/rdf+xml", result.Detection?.MimeType);
+        Assert.Equal(invalidUtf8 ? StructuredValidationOutcome.Failed : StructuredValidationOutcome.Passed, result.Detection?.StructuredValidation);
+    }
+
     [Fact]
     public void RecognizedCompleteTextIsAcceptedUnderTheSelectedPolicy()
     {

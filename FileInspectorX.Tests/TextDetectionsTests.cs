@@ -125,6 +125,7 @@ public class TextDetectionsTests {
     [InlineData("\r\n <HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY>")]
     [InlineData("<!-- generated > archived -->\n<!-- overview -->\n<!DOCTYPE html>\n<title>Report</title><p>Finished</p><script>window.alert('finished');</script>")]
     [InlineData("<head><!-- <title-fragment> is a placeholder --><title>Inventory</title></head><body><script>window.alert('loaded');</script></body>")]
+    [InlineData("<head><script>var prefix = '<?';</script><title>Inventory</title></head><body>Counted</body>")]
     public void LegacyHtmlWithInlineScriptKeepsHtmlAsTheDocumentType(string html)
     {
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "txt");

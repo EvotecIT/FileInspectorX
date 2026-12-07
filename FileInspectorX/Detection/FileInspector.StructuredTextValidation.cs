@@ -198,6 +198,15 @@ public static partial class FileInspector
         }
         if (n <= 0) return;
 
+        if (rdfXml)
+        {
+            using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
+            var validation = ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n,
+                out var issue, requiredRoot: ("RDF", Signatures.RdfXmlNamespace));
+            RecordXmlValidation(det, validation, issue, budgetLimited: false);
+            return;
+        }
+
         if (tryXmlWithoutDeclaration || tryXmlSubtype)
         {
             if (!complete) return;

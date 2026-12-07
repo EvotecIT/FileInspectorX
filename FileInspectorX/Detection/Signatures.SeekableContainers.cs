@@ -316,8 +316,9 @@ internal static partial class Signatures
             if (!TryReadTarHeader(header, out ulong dataLength, out ulong paddedDataLength, out bool zeroBlock, allowV7)) return false;
             if (zeroBlock)
             {
-                if (!sawHeader || !sawRequiredMember || cursor > archive.Length - 1024 || remainingBudget < 512 ||
-                    !IsAllZero(archive.Slice((int)cursor, 1024))) return false;
+                if (!sawHeader || !sawRequiredMember || cursor > archive.Length - 1024) return false;
+                if (remainingBudget < 512) return allowV7;
+                if (!IsAllZero(archive.Slice((int)cursor + 512, 512))) return false;
                 remainingBudget -= 512;
                 int tailLength = archive.Length - (int)cursor - 1024;
                 int inspectedTail = Math.Min(tailLength, remainingBudget);
@@ -359,9 +360,9 @@ internal static partial class Signatures
             if (!TryReadTarHeader(header, out ulong dataLength, out ulong paddedDataLength, out bool zeroBlock, allowV7)) return false;
             if (zeroBlock)
             {
-                if (!sawHeader || !sawRequiredMember || cursor > length - 1024 ||
-                    remainingBudget < 512 ||
-                    !TryReadAt(stream, offset + cursor + 512, 512, out var secondZero) ||
+                if (!sawHeader || !sawRequiredMember || cursor > length - 1024) return false;
+                if (remainingBudget < 512) return allowV7;
+                if (!TryReadAt(stream, offset + cursor + 512, 512, out var secondZero) ||
                     !IsAllZero(new ReadOnlySpan<byte>(secondZero))) return false;
                 remainingBudget -= 512;
                 if (!TryValidateZeroRange(stream, offset + cursor + 1024, length - cursor - 1024,
