@@ -450,7 +450,9 @@ internal static partial class Signatures
         }
     }
 
-    private static bool IsTagNameBoundary(char value) => value is '>' or ' ' or '\t' or '\r' or '\n' or '\f';
+    private static bool IsHtmlWhitespace(char value) => value is ' ' or '\t' or '\r' or '\n' or '\f';
+
+    private static bool IsTagNameBoundary(char value) => value == '>' || IsHtmlWhitespace(value);
 
     private static bool HasOpeningHtmlTag(ReadOnlySpan<char> lower, string startTag)
     {
@@ -459,21 +461,11 @@ internal static partial class Signatures
             int marker = lower.IndexOf('<');
             if (marker < 0) return false;
             var tag = lower.Slice(marker);
-            if (tag.StartsWith("<?".AsSpan(), StringComparison.Ordinal))
+            int? blockEnd = FindMarkupBlockEnd(tag, allowProcessingInstructions: true);
+            if (blockEnd is int end)
             {
-                int instructionEnd = tag.Slice(2).IndexOf("?>".AsSpan());
-                if (instructionEnd < 0) return false;
-                lower = tag.Slice(instructionEnd + 4);
-                continue;
-            }
-            bool comment = tag.StartsWith("<!--".AsSpan(), StringComparison.Ordinal);
-            bool cdata = tag.StartsWith("<![cdata[".AsSpan(), StringComparison.Ordinal);
-            if (comment || cdata)
-            {
-                int start = comment ? 4 : 9;
-                int end = tag.Slice(start).IndexOf((comment ? "-->" : "]]>").AsSpan());
                 if (end < 0) return false;
-                lower = tag.Slice(start + end + 3);
+                lower = tag.Slice(end);
                 continue;
             }
             if (MatchesHtmlTag(tag, startTag)) return true;
@@ -489,14 +481,9 @@ internal static partial class Signatures
             string? closing = MatchesHtmlTag(tag, "<script") ? "</script" : MatchesHtmlTag(tag, "<style") ? "</style" : null;
             if (closing != null)
             {
-                int close = lower.IndexOf(closing.AsSpan(), StringComparison.Ordinal);
-                while (close >= 0 && !MatchesHtmlTag(lower.Slice(close), closing))
-                {
-                    lower = lower.Slice(close + closing.Length);
-                    close = lower.IndexOf(closing.AsSpan(), StringComparison.Ordinal);
-                }
+                int close = FindHtmlRawTextEnd(lower, closing);
                 if (close < 0) return false;
-                lower = lower.Slice(close + closing.Length);
+                lower = lower.Slice(close);
             }
         }
     }
@@ -504,18 +491,88 @@ internal static partial class Signatures
     private static bool MatchesHtmlTag(ReadOnlySpan<char> tag, string prefix) =>
         tag.Length > prefix.Length && tag.StartsWith(prefix.AsSpan(), StringComparison.Ordinal) && IsTagNameBoundary(tag[prefix.Length]);
 
+    private static int? FindMarkupBlockEnd(ReadOnlySpan<char> tag, bool allowProcessingInstructions)
+    {
+        int start;
+        string terminator;
+        if (tag.StartsWith("<!--".AsSpan(), StringComparison.Ordinal))
+        {
+            start = 4;
+            terminator = "-->";
+        }
+        else if (tag.StartsWith("<![cdata[".AsSpan(), StringComparison.Ordinal))
+        {
+            start = 9;
+            terminator = "]]>";
+        }
+        else if (allowProcessingInstructions && tag.StartsWith("<?".AsSpan(), StringComparison.Ordinal))
+        {
+            start = 2;
+            terminator = "?>";
+        }
+        else
+        {
+            return null;
+        }
+
+        int end = tag.Slice(start).IndexOf(terminator.AsSpan(), StringComparison.Ordinal);
+        return end < 0 ? -1 : start + end + terminator.Length;
+    }
+
+    private static int FindHtmlRawTextEnd(ReadOnlySpan<char> text, string closingTag)
+    {
+        int position = 0;
+        while (position < text.Length)
+        {
+            int nextTag = text.Slice(position).IndexOf('<');
+            if (nextTag < 0) return -1;
+            position += nextTag;
+            var tag = text.Slice(position);
+            if (MatchesHtmlTag(tag, closingTag))
+            {
+                int end = FindHtmlTagEnd(tag);
+                return end < 0 ? -1 : position + end + 1;
+            }
+
+            // XML can embed markup-shaped text in comments or CDATA here.
+            // Script strings can also contain a literal <? without a terminator.
+            int? blockEnd = FindMarkupBlockEnd(tag, allowProcessingInstructions: false);
+            if (blockEnd == -1) return -1;
+            position += blockEnd ?? 1;
+        }
+        return -1;
+    }
+
     private static int FindHtmlTagEnd(ReadOnlySpan<char> tag)
     {
-        char quote = '\0';
-        for (int i = 1; i < tag.Length; i++)
+        int i = 1;
+        while (i < tag.Length && !IsTagNameBoundary(tag[i])) i++;
+        while (i < tag.Length)
         {
-            char current = tag[i];
-            if (quote != '\0')
+            if (tag[i] == '>') return i;
+            if (IsHtmlWhitespace(tag[i]) || tag[i] == '/')
             {
-                if (current == quote) quote = '\0';
+                i++;
+                continue;
             }
-            else if (current is '\'' or '"') quote = current;
-            else if (current == '>') return i;
+
+            i++;
+            while (i < tag.Length && tag[i] != '=' && !IsTagNameBoundary(tag[i])) i++;
+            while (i < tag.Length && IsHtmlWhitespace(tag[i])) i++;
+            if (i == tag.Length || tag[i] != '=') continue;
+
+            i++;
+            while (i < tag.Length && IsHtmlWhitespace(tag[i])) i++;
+            if (i < tag.Length && tag[i] is '\'' or '"')
+            {
+                int close = tag.Slice(i + 1).IndexOf(tag[i]);
+                if (close < 0) return -1;
+                i += close + 2;
+            }
+            else
+            {
+                while (i < tag.Length && !IsTagNameBoundary(tag[i])) i++;
+            }
         }
         return -1;
     }

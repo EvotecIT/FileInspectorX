@@ -126,6 +126,8 @@ public class TextDetectionsTests {
     [InlineData("<!-- generated > archived -->\n<!-- overview -->\n<!DOCTYPE html>\n<title>Report</title><p>Finished</p><script>window.alert('finished');</script>")]
     [InlineData("<head><!-- <title-fragment> is a placeholder --><title>Inventory</title></head><body><script>window.alert('loaded');</script></body>")]
     [InlineData("<head><script>var prefix = '<?';</script><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><script data-note=owner's>window.alert('loaded');</script><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><style data-filter=rule=\"priority>p { color: red; }</style><meta charset=utf-8></head><body>Ready</body>")]
     public void LegacyHtmlWithInlineScriptKeepsHtmlAsTheDocumentType(string html)
     {
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "txt");
@@ -139,6 +141,8 @@ public class TextDetectionsTests {
     [InlineData("<head><!-- <title>Draft</title> --><counter>3</counter></head>")]
     [InlineData("<head><![CDATA[<title-template><title>Draft</title>]]><counter>3</counter></head>")]
     [InlineData("<head><?render <title-draft><title>Draft</title> ?><counter>3</counter></head>")]
+    [InlineData("<head><script><![CDATA[</script><title>Schedule</title>]]></script><counter>7</counter></head>")]
+    [InlineData("<head><style><!-- </style><meta charset='utf-8'/> --></style><counter>7</counter></head>")]
     public void TitleOutsideMarkupDoesNotTurnAnXmlHeadElementIntoHtml(string xml)
     {
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(xml), declaredExtension: "xml");
