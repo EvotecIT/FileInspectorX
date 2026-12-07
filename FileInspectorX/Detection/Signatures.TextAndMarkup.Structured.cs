@@ -156,7 +156,7 @@ internal static partial class Signatures
                     return true;
                 }
             }
-            if (head.Length >= 5 && head.Slice(0, 5).SequenceEqual("<?xml"u8))
+            if (HasXmlDeclaration(head))
             {
                 var ext = declaredAdmx ? "admx" : (declaredAdml ? "adml" : "xml");
                 result = new ContentTypeDetectionResult { Extension = ext, MimeType = "application/xml", Confidence = "Medium", Reason = "text:xml", ReasonDetails = ext == "xml" ? null : $"xml:decl-{ext}" };

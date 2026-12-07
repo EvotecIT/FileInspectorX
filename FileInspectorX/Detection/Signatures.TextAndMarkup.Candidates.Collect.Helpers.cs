@@ -140,7 +140,7 @@ internal static partial class Signatures
                 addCandidate("adml", "application/xml", admlHigh ? "High" : "Medium", "text:adml", details, xmlWellFormed ? xmlWellFormedBoost : 0, null);
             }
         }
-        if (head.Length >= 5 && head.Slice(0, 5).SequenceEqual("<?xml"u8))
+        if (HasXmlDeclaration(head))
         {
             var ext = declaredAdmx ? "admx" : (declaredAdml ? "adml" : "xml");
             bool xmlComplete = LooksLikeCompleteXml(headLower, null);

@@ -43,6 +43,75 @@ public sealed class FileAcceptancePolicyTests
         Assert.Contains("file-policy:declared-type-mismatch", result.Reasons);
     }
 
+    [Theory]
+    [InlineData("<synchronizationRule><id>demo</id><name>Test rule</name></synchronizationRule>")]
+    [InlineData("  \r\n<!-- exported settings -->\r\n<sync:rule xmlns:sync=\"urn:test\"><sync:id>demo</sync:id></sync:rule>")]
+    [InlineData("<rule/>")]
+    public void WellFormedXmlWithoutADeclarationIsRecognizedAndAccepted(string content)
+    {
+        var analysis = Inspect(content, "SynchronizationRule_demo.xml");
+        Assert.Equal("application/xml", analysis.Detection?.MimeType);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, "SynchronizationRule_demo.xml").Decision);
+        Assert.Equal("application/xml", FileInspector.Detect(Encoding.UTF8.GetBytes(content), declaredExtension: "xml")?.MimeType);
+    }
+
+    [Theory]
+    [InlineData("This is an ordinary text file.")]
+    [InlineData("<rule><id>demo</rule>")]
+    [InlineData("<rule/><other/>")]
+    [InlineData("<!DOCTYPE rule SYSTEM \"urn:external\"><rule/>")]
+    [InlineData("<html><script>window.alert(1)</script></html>")]
+    [InlineData("<HTML><BODY onload=\"example()\"/></HTML>")]
+    [InlineData("<svg xmlns=\"http://www.w3.org/2000/svg\"/>")]
+    [InlineData("<?xml-stylesheet href=\"theme.css\"?><rule/>")]
+    public void AnXmlExtensionDoesNotMakeInvalidOrOtherContentAcceptable(string content)
+    {
+        var analysis = Inspect(content, "rule.xml");
+        Assert.NotEqual(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, "rule.xml").Decision);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeclarationlessXmlLargerThanTheHeaderRequiresACompleteDocument(bool valid)
+    {
+        const string fileName = "rule.xml";
+        string values = string.Concat(Enumerable.Repeat("ordinary document values. ", 1000));
+        string xml = "<rule><value>" + values + "</value>" + (valid ? "</rule>" : "</other>");
+        byte[] bytes = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(xml)).ToArray();
+        using var stream = new MemoryStream(bytes);
+        var options = new FileInspector.DetectionOptions { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false };
+        var expected = valid ? FileAcceptanceDecision.Accepted : FileAcceptanceDecision.Rejected;
+        Assert.Equal(expected, FileInspector.EvaluateAcceptance(FileInspector.Inspect(stream, options, fileName), fileName).Decision);
+        Assert.Equal(expected, FileInspector.EvaluateAcceptance(FileInspector.Inspect(bytes, options, fileName), fileName).Decision);
+    }
+
+    [Fact]
+    public void InvalidUtf8CannotBecomeValidXmlThroughReplacementCharacters()
+    {
+        const string fileName = "rule.xml";
+        byte[] bytes = Encoding.UTF8.GetBytes("<rule>x</rule>");
+        bytes["<rule>".Length] = 0xff;
+        var options = new FileInspector.DetectionOptions { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false };
+        var analysis = FileInspector.Inspect(bytes, options, fileName);
+        Assert.NotEqual(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, fileName).Decision);
+    }
+
+    [Fact]
+    public void FileAndStreamValidateTheSameDeclarationlessUtf32Document()
+    {
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xml");
+        byte[] bytes = new UTF32Encoding(bigEndian: false, byteOrderMark: false).GetBytes("<rule><value>test</value></rule>");
+        try
+        {
+            File.WriteAllBytes(path, bytes);
+            using var stream = new MemoryStream(bytes);
+            Assert.Equal(StructuredValidationOutcome.Passed, FileInspector.Detect(stream, declaredExtension: "xml")?.StructuredValidation);
+            Assert.Equal(StructuredValidationOutcome.Passed, FileInspector.Detect(path)?.StructuredValidation);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void UnknownUnavailableAndPartialEvidenceNeverPasses()
     {

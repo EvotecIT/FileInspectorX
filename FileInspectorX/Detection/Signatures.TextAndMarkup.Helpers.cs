@@ -30,6 +30,9 @@ internal static partial class Signatures
 
     private static int Count(ReadOnlySpan<byte> l, byte ch) { int c = 0; for (int i = 0; i < l.Length; i++) if (l[i] == ch) c++; return c; }
     private static bool IsDigit(byte b) => b >= (byte)'0' && b <= (byte)'9';
+    private static bool HasXmlDeclaration(ReadOnlySpan<byte> head) =>
+        head.Length > 5 && head.Slice(0, 5).SequenceEqual("<?xml"u8) &&
+        head[5] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n';
     private static ReadOnlySpan<byte> TrimBytes(ReadOnlySpan<byte> s)
     {
         int a = 0; int b = s.Length - 1;

@@ -102,18 +102,23 @@ public static partial class FileInspector
         }
     }
 
-    private static void TryValidateStructuredTextWithBudget(Stream? stream, ContentTypeDetectionResult? det, bool skipAdmxAdml)
+    private static void TryValidateStructuredTextWithBudget(Stream? stream, ContentTypeDetectionResult? det, bool skipAdmxAdml, string? declaredExtension = null)
     {
         if (stream == null || det == null) return;
         if (!stream.CanSeek) return;
 
         var ext = (det.Extension ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
         if (string.IsNullOrEmpty(ext)) return;
+        if (ext == "xml" && det.StructuredValidation == StructuredValidationOutcome.Passed) return;
+        // A declared XML filename can disambiguate generic plain text only after parsing the entire document.
+        // Format-specific matches stay in charge of their own content.
+        bool tryXmlWithoutDeclaration = ext == "txt" && !det.IsDangerous &&
+            string.Equals(declaredExtension?.Trim().TrimStart('.'), "xml", StringComparison.OrdinalIgnoreCase);
         if (ext == "admx" || ext == "adml")
         {
             if (skipAdmxAdml) return;
         }
-        else if (ext != "json" && ext != "xml")
+        else if (ext != "json" && ext != "xml" && !tryXmlWithoutDeclaration)
         {
             return;
         }
@@ -126,6 +131,7 @@ public static partial class FileInspector
 
         long len = -1;
         try { len = stream.Length; } catch { len = -1; }
+        if (tryXmlWithoutDeclaration && (len <= 0 || len > budget)) return;
         long readBytes = budget;
         bool budgetLimited = len > 0 && len > budget;
         if (len > 0) readBytes = Math.Min(len, budget);
@@ -151,11 +157,27 @@ public static partial class FileInspector
         }
 
         if (n <= 0) return;
+        bool complete = len > 0 && n >= len;
+
+        if (tryXmlWithoutDeclaration)
+        {
+            if (!complete) return;
+            using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
+            if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true) != StructuredValidationOutcome.Passed)
+                return;
+            det.Extension = "xml";
+            det.MimeType = "application/xml";
+            det.Confidence = "Medium";
+            det.Reason = "text:xml";
+            det.Score = ScoreFromConfidence(det.Confidence);
+            det.ValidationStatus = "passed";
+            det.ValidationIssues = Array.Empty<string>();
+            det.Candidates = new[] { CreateCandidate(det) }.Concat(det.Candidates ?? Array.Empty<ContentTypeDetectionCandidate>()).ToArray();
+            return;
+        }
+
         string sample = DecodeTextSample(buffer, n);
         if (string.IsNullOrWhiteSpace(sample)) return;
-
-        bool complete = false;
-        if (len > 0 && n >= len) complete = true;
 
         if (ext == "json")
         {
