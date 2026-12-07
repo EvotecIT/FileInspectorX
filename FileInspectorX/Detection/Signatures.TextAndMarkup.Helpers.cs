@@ -41,7 +41,7 @@ internal static partial class Signatures
         // A delimiter inside a field quoted under the other delimiter can look repeated.
         // Prefer the evidence that explains the quotes as well as the separators.
         bool quotedCsv = comma.Quoted || semicolon.Quoted || pipe.Repeated && pipe.Quoted;
-        if (tab.Quoted && !quotedCsv) csv = null;
+        if (!quotedCsv && (tab.Quoted || tab.Repeated)) csv = null;
         if (quotedCsv && !tab.Quoted) tsv = null;
         return (csv, tsv);
     }

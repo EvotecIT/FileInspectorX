@@ -70,6 +70,7 @@ public sealed class FileAcceptancePolicyTests
     [InlineData("measurements.tsv", "tsv", "12\"\tboard\n8\"\trod\n")]
     [InlineData("labels.tsv", "tsv", "A\t\"x,y\"\nB\t\"p,q\"\n")]
     [InlineData("labels.tsv", "tsv", "\"A\"\t\"x,y\"\n\"B\"\t\"p,q\"\n")]
+    [InlineData("labels.tsv", "tsv", "id\t\"value\"units,label\none\t\"item\"extra,word\n")]
     public void TextPunctuationIsInterpretedInTheDocumentFormat(string file, string expected, string content)
     {
         var result = Inspect(content, file);
@@ -83,6 +84,7 @@ public sealed class FileAcceptancePolicyTests
     [InlineData("thread-trace", "[12:00:00.012] [ 12] [INFO ] deployment started\n[12:00:04.003] [ 12] [WARN ] service stopped\n")]
     [InlineData("mrt", "----------\nMicrosoft Windows Malicious Software Removal Tool v5.1\nStarted On Mon Dec 7 12:00:00 2026\nResults Summary\n")]
     [InlineData("msi", "=== Verbose logging started: 12/07/2026  12:00:00 ===\nMSI (c) (14:80) [12:00:00:210]: Resetting cached policy values\n")]
+    [InlineData("thread-trace", "[12:00:00.012] [ 12] [INFO ] Saved template marker '#!/bin/sh'\n[12:00:04.003] [ 12] [WARN ] service stopped\n")]
     public void KnownAdministrativeLogRecordsDetermineTheType(string format, string content)
     {
         var result = Inspect(content, "admin.log");
@@ -90,13 +92,14 @@ public sealed class FileAcceptancePolicyTests
         Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, "admin.log").Decision);
     }
 
-    [Fact]
-    public void ScriptWithCommentedLogRecordsKeepsItsExecutableType()
+    [Theory]
+    [InlineData("#!/usr/bin/env pwsh\n<#\n2026-12-07 12:00:00, Info      CBS    Startup\n2026-12-07 12:00:01, Info      CBS    Session started\n#>\nWrite-Output 'example'\n", "ps1")]
+    [InlineData("2026-12-07 12:00:00, Info      CBS    Startup\n2026-12-07 12:00:01, Info      CBS    Session started\n#!/bin/sh\necho example\n", "sh")]
+    public void InterpreterDirectivesTakePrecedenceOverLogRecords(string content, string extension)
     {
         const string file = "admin.log";
-        const string content = "#!/usr/bin/env pwsh\n<#\n2026-12-07 12:00:00, Info      CBS    Startup\n2026-12-07 12:00:01, Info      CBS    Session started\n#>\nWrite-Output 'example'\n";
         var result = Inspect(content, file);
-        Assert.Equal("ps1", result.Detection?.Extension);
+        Assert.Equal(extension, result.Detection?.Extension);
         Assert.Equal(FileAcceptanceDecision.Rejected, FileInspector.EvaluateAcceptance(result, file).Decision);
     }
 

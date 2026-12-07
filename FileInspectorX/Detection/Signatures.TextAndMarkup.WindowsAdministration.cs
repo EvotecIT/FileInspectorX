@@ -17,6 +17,11 @@ internal static partial class Signatures
     private static bool TryDetectWindowsAdministrativeText(in TextContext ctx, out ContentTypeDetectionResult? result)
     {
         result = null;
+        // Real Windows logs quote command names and source snippets. Keep explicit interpreter
+        // directives ahead of the administrative signatures even if log records precede them.
+        if (ctx.HeadLower.StartsWith("#!", StringComparison.Ordinal) || ctx.HeadLower.Contains("\n#!") ||
+            ctx.BatCues || ctx.VbsCues) return false;
+
         if (ctx.DeclaredInf && (ctx.HeadLower.StartsWith("[unicode]\r\nunicode=yes\r\n", StringComparison.Ordinal) ||
              ctx.HeadLower.StartsWith("[unicode]\nunicode=yes\n", StringComparison.Ordinal)) &&
             ctx.HeadLower.Contains("\n[system access]"))
