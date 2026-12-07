@@ -4,6 +4,59 @@ namespace FileInspectorX.Tests;
 
 public class TextDetectionsTests {
     [Fact]
+    public void SlashDatedLogEntriesWithIndentedDetailsDetectAsLog()
+    {
+        const string log = "4/7/2032 1:08:05 PM: Backup started\n  location: archive\n" +
+                           "4/7/2032 1:08:12 PM: Backup completed\n  result: success\n";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(log), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("log", result!.Extension);
+        Assert.Equal("text/plain", result.MimeType);
+    }
+
+    [Fact]
+    public void FoldedMailHeadersKeepATableInTheBodyFromDecidingTheFormat()
+    {
+        const string email = "X-Delivery-Note: accepted;\r\n\tquery=finished\r\n" +
+                             "From: sender@example.invalid\r\nTo: recipient@example.invalid\r\n" +
+                             "Date: Tue, 7 Apr 2032 13:08:05 +0000\r\nMIME-Version: 1.0\r\n" +
+                             "Content-Type: text/plain\r\n\r\n" +
+                             "[schedule.daily]\r\ntime = 13:08:05\r\n";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(email), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("eml", result!.Extension);
+        Assert.Equal("message/rfc822", result.MimeType);
+    }
+
+    [Fact]
+    public void RoutingSettingsWithFromAndToKeysDetectAsYaml()
+    {
+        const string yaml = "From: lobby\nTo: warehouse\n\nschedule: daily\nenabled: true\n";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(yaml), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("yml", result!.Extension);
+        Assert.Equal("application/x-yaml", result.MimeType);
+    }
+
+    [Theory]
+    [InlineData("<HTML><HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY></HTML>")]
+    [InlineData("\r\n <HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY>")]
+    public void LegacyHtmlWithInlineScriptKeepsHtmlAsTheDocumentType(string html)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("html", result!.Extension);
+        Assert.Equal("text/html", result.MimeType);
+    }
+
+    [Fact]
     public void Csv_Semicolon_Detected() {
         var p = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".txt");
         try {

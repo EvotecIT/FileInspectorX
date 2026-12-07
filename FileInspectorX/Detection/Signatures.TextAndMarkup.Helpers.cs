@@ -347,6 +347,34 @@ internal static partial class Signatures
         return null;
     }
 
+    private static bool LooksLikeHtmlDocument(string lower, string? root)
+    {
+        var start = lower.TrimStart();
+        const string doctype = "<!doctype html";
+        if (start.StartsWith(doctype, StringComparison.Ordinal) &&
+            start.Length > doctype.Length && IsTagNameBoundary(start[doctype.Length]))
+            return true;
+
+        if (string.Equals(root, "html", StringComparison.OrdinalIgnoreCase))
+            return HasOpeningHtmlTag(lower, "<html");
+
+        // HTML permits an omitted html start tag. Require evidence inside the head
+        // before treating a root named head as HTML.
+        return string.Equals(root, "head", StringComparison.OrdinalIgnoreCase) &&
+               HasOpeningHtmlTag(lower, "<head") && lower.Contains("</head>") &&
+               (HasOpeningHtmlTag(lower, "<title") || HasOpeningHtmlTag(lower, "<meta") || HasOpeningHtmlTag(lower, "<link"));
+    }
+
+    private static bool IsTagNameBoundary(char value) => value is '>' or ' ' or '\t' or '\r' or '\n' or '\f';
+
+    private static bool HasOpeningHtmlTag(string lower, string startTag)
+    {
+        int index = lower.IndexOf(startTag, StringComparison.Ordinal);
+        if (index < 0) return false;
+        int end = index + startTag.Length;
+        return end < lower.Length && IsTagNameBoundary(lower[end]);
+    }
+
     private static bool LooksIniSectionLine(ReadOnlySpan<byte> line)
     {
         const string DisallowedIniSectionChars = "()=@{}";
@@ -576,13 +604,17 @@ internal static partial class Signatures
                 StartsWithToken(token, "Dec"));
     }
 
-    private static bool LooksLikeEmailText(ReadOnlySpan<byte> head)
+    private static bool LooksLikeEmailText(ReadOnlySpan<byte> head, out bool hasMailEnvelope)
     {
+        hasMailEnvelope = false;
         int headerCount = 0;
         int identityHeaders = 0;
         bool hasMimeVersion = false;
         bool hasContentType = false;
-        bool sawSeparator = false;
+        bool hasMailbox = false;
+        bool hasDateOrId = false;
+        bool extensionHeader = false;
+        bool sawField = false;
 
         int lineStart = 0;
         int scanned = 0;
@@ -591,37 +623,59 @@ internal static partial class Signatures
             if (head[i] != (byte)'\n' && i != head.Length - 1) continue;
 
             int end = head[i] == (byte)'\n' ? i : i + 1;
-            var line = TrimBytes(head.Slice(lineStart, Math.Max(0, end - lineStart)));
+            var raw = head.Slice(lineStart, end - lineStart);
+            var line = TrimBytes(raw);
             lineStart = i + 1;
             scanned++;
 
             if (line.Length == 0)
             {
-                if (headerCount >= 2)
+                if (sawField)
                 {
-                    sawSeparator = true;
-                    break;
+                    hasMailEnvelope = headerCount >= 3 && hasMailbox && (hasMimeVersion || hasDateOrId);
+                    return hasMailEnvelope || (!extensionHeader && headerCount >= 2 &&
+                        (identityHeaders >= 1 || (hasMimeVersion && hasContentType && headerCount >= 3)));
                 }
+                continue;
+            }
+
+            if (raw[0] is (byte)' ' or (byte)'\t')
+            {
+                if (!sawField) return false;
                 continue;
             }
 
             var headerKind = GetEmailHeaderKind(line);
             if (headerKind == 0)
             {
-                if (headerCount >= 2) break;
-                return false;
+                int colon = line.IndexOf((byte)':');
+                if (colon < 1 || !IsEmailFieldName(line.Slice(0, colon))) return false;
+                extensionHeader = true;
+                sawField = true;
+                continue;
             }
 
+            sawField = true;
             headerCount++;
-            if (headerKind == 1) identityHeaders++;
+            if (headerKind == 1)
+            {
+                identityHeaders++;
+                hasDateOrId |= StartsWithToken(line, "Date:") || StartsWithToken(line, "Message-ID:");
+                hasMailbox |= (StartsWithToken(line, "From:") || StartsWithToken(line, "To:")) && line.IndexOf((byte)'@') > 0;
+            }
             if (headerKind == 2) hasMimeVersion = true;
             if (headerKind == 3) hasContentType = true;
         }
 
-        if (headerCount < 2) return false;
-        if (!sawSeparator) return false;
-        if (identityHeaders >= 1) return true;
-        return hasMimeVersion && hasContentType && headerCount >= 3;
+        return false;
+    }
+
+    private static bool IsEmailFieldName(ReadOnlySpan<byte> name)
+    {
+        foreach (byte value in name)
+            if (value is not (>= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' or >= (byte)'0' and <= (byte)'9' or (byte)'-'))
+                return false;
+        return true;
     }
 
     private static int GetEmailHeaderKind(ReadOnlySpan<byte> line)

@@ -34,6 +34,12 @@ internal static partial class Signatures
             return true;
         }
 
+        if (!scriptCues && LogHeuristics.LooksLikeSlashDatedLog(headStr))
+        {
+            result = new ContentTypeDetectionResult { Extension = "log", MimeType = "text/plain", Confidence = "Low", Reason = "text:log", ReasonDetails = "log:slash-dated-timestamps" };
+            return true;
+        }
+
         // Delimiter heuristics shared by CSV/TSV + log detection
         var span = head;
         int nl = head.IndexOf((byte)'\n'); if (nl < 0) nl = head.Length;

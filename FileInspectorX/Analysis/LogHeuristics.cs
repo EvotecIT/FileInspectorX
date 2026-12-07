@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace FileInspectorX;
 
 /// <summary>
@@ -6,6 +8,31 @@ namespace FileInspectorX;
 /// </summary>
 internal static class LogHeuristics
 {
+    private static readonly string[] SlashDatedLogFormats = { "M/d/yyyy h:mm:ss tt", "d/M/yyyy h:mm:ss tt" };
+
+    internal static bool LooksLikeSlashDatedLog(string text)
+    {
+        if (text.IndexOf('/') < 1) return false;
+
+        bool foundEntry = false;
+        using var reader = new StringReader(text);
+        for (int inspected = 0; inspected < 8 && reader.ReadLine() is { } line; inspected++)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            int separator = line.IndexOf(": ", StringComparison.Ordinal);
+            if (char.IsDigit(line[0]) && separator is >= 18 and <= 22 && separator + 2 < line.Length &&
+                DateTime.TryParseExact(line.Substring(0, separator), SlashDatedLogFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            {
+                if (foundEntry) return true;
+                foundEntry = true;
+            }
+            else if (!foundEntry || !char.IsWhiteSpace(line[0]))
+                return false;
+        }
+
+        return false;
+    }
+
     internal static bool LooksLikePathErrorLog(string lower)
     {
         if (string.IsNullOrWhiteSpace(lower)) return false;

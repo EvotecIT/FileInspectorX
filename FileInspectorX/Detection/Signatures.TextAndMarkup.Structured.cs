@@ -126,7 +126,8 @@ internal static partial class Signatures
         }
 
         // XML / HTML
-        if (head.Length >= 5 && head[0] == (byte)'<')
+        var markup = TrimBytes(head);
+        if (markup.Length >= 5 && markup[0] == (byte)'<')
         {
             var root = TryGetXmlRootName(headStr);
             if (root != null && root.Length > 0)
@@ -162,7 +163,7 @@ internal static partial class Signatures
                 result = new ContentTypeDetectionResult { Extension = ext, MimeType = "application/xml", Confidence = "Medium", Reason = "text:xml", ReasonDetails = ext == "xml" ? null : $"xml:decl-{ext}" };
                 return true;
             }
-            if (head.IndexOf("<!DOCTYPE html"u8) >= 0 || head.IndexOf("<html"u8) >= 0)
+            if (LooksLikeHtmlDocument(headLower, root))
             {
                 result = new ContentTypeDetectionResult { Extension = "html", MimeType = "text/html", Confidence = "Medium", Reason = "text:html" };
                 return true;
@@ -189,13 +190,23 @@ internal static partial class Signatures
             if (ContainsAsciiArmorBlock(l, "openssh private key", "openssh private key", skipMarkdownFenced)) { result = new ContentTypeDetectionResult { Extension = "key", MimeType = "application/x-openssh-key", Confidence = "Medium", Reason = "text:openssh-key" }; return true; }
         }
 
+        // A mail envelope can identify a message before its body matches YAML or TOML.
+        // Short header blocks still share syntax with settings and need lower precedence.
+        bool email = LooksLikeEmailText(head, out bool hasMailEnvelope);
+        if (hasMailEnvelope)
+        {
+            result = new ContentTypeDetectionResult { Extension = "eml", MimeType = "message/rfc822", Confidence = "Low", Reason = "text:eml" };
+            return true;
+        }
+
         // YAML (document start) or refined key:value heuristics — guarded to avoid PEM/PGP collisions handled above.
         // Do not classify as YAML if strong PowerShell cues are present unless YAML structure is strong.
         {
             CountYamlStructure(head, 8, out int yamlKeys, out int yamlLists);
             int headerStyleColonLines = CountHeaderStyleColonLines(head, 8);
             bool yamlStrong = yamlKeys >= 2 || (yamlKeys >= 1 && yamlLists >= 1) || yamlLists >= 3;
-            bool allowYaml = yamlStrong || !HasPowerShellCues(head, headStr, headLower);
+            bool allowYaml = (yamlStrong || !HasPowerShellCues(head, headStr, headLower)) &&
+                !LogHeuristics.LooksLikeSlashDatedLog(headStr);
             bool yamlFrontHasStructure = yamlKeys > 0 || yamlLists > 0;
             bool winLogLike = IndexOfToken(head, "Log Name:") >= 0 || IndexOfToken(head, "Event ID:") >= 0 || IndexOfToken(head, "Source:") >= 0 || IndexOfToken(head, "Task Category:") >= 0 || IndexOfToken(head, "Level:") >= 0;
             bool headerStyleBlock = headerStyleColonLines >= 2 && headerStyleColonLines >= yamlKeys;
@@ -313,13 +324,10 @@ internal static partial class Signatures
             }
         }
 
-        // EML basics (check first two lines for typical headers)
+        if (email)
         {
-            if (LooksLikeEmailText(head))
-            {
-                result = new ContentTypeDetectionResult { Extension = "eml", MimeType = "message/rfc822", Confidence = "Low", Reason = "text:eml" };
-                return true;
-            }
+            result = new ContentTypeDetectionResult { Extension = "eml", MimeType = "message/rfc822", Confidence = "Low", Reason = "text:eml" };
+            return true;
         }
 
         return false;

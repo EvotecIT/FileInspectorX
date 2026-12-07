@@ -153,9 +153,11 @@ internal static partial class Signatures
         bool syslog2 = LooksLikeSyslogLine(line2);
         bool setupApiLog = LogHeuristics.LooksLikeSetupApiDeviceLog(headLower);
         bool adConnectUpgradeLog = LogHeuristics.LooksLikeAdConnectUpgradeLog(headLower);
+        bool slashDatedLog = LogHeuristics.LooksLikeSlashDatedLog(headStr);
         bool logCuesLocal =
             setupApiLog ||
             adConnectUpgradeLog ||
+            slashDatedLog ||
             LooksLikeTimestamp(line1) ||
             LooksLikeTimestamp(line2) ||
             StartsWithLevelToken(line1) ||
@@ -174,6 +176,7 @@ internal static partial class Signatures
         {
             if (setupApiLog) AddCandidate("log", "text/plain", "Medium", "text:log-setupapi", "log:setupapi");
             if (adConnectUpgradeLog) AddCandidate("log", "text/plain", "Medium", "text:log-adconnect-upgrade", "log:adconnect-upgrade");
+            if (slashDatedLog) AddCandidate("log", "text/plain", "Low", "text:log", "log:slash-dated-timestamps", scoreAdjust: logPenalty);
             if (declaredLog && LogHeuristics.LooksLikePathErrorLog(headLower))
                 AddCandidate("log", "text/plain", "Low", "text:log-path-errors", "log:path-errors", scoreAdjust: logPenalty);
             if (LogHeuristics.LooksLikeDnsLog(headLower)) AddCandidate("log", "text/plain", "Medium", "text:log-dns", "log:dns", scoreAdjust: logPenalty);
@@ -216,10 +219,10 @@ internal static partial class Signatures
 
         TryAddXmlCandidates(head, headStr, headLower, declaredAdmx, declaredAdml, htmlHasScript, AddCandidate, xmlWellFormedBoost);
 
-        if (LooksLikeEmailText(head))
+        if (LooksLikeEmailText(head, out bool hasMailEnvelope))
             AddCandidate("eml", "message/rfc822", "Low", "text:eml");
 
-        if (!logCuesLocal)
+        if (!logCuesLocal && !hasMailEnvelope)
         {
             bool yamlFront = false;
             string trimmed = headStr.TrimStart('\ufeff', ' ', '\t', '\r', '\n');
@@ -249,7 +252,7 @@ internal static partial class Signatures
             }
         }
 
-        if (!scriptCues && !logCuesLocal)
+        if (!scriptCues && !logCuesLocal && !hasMailEnvelope)
         {
             int tomlTables = 0;
             int tomlEquals = 0;

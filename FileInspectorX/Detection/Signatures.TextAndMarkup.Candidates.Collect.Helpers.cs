@@ -109,7 +109,8 @@ internal static partial class Signatures
         CandidateAdder addCandidate,
         int xmlWellFormedBoost)
     {
-        if (head.Length < 1 || head[0] != (byte)'<') return;
+        var markup = TrimBytes(head);
+        if (markup.IsEmpty || markup[0] != (byte)'<') return;
 
         var rootLower = TryGetXmlRootName(headLower);
         if (!string.IsNullOrEmpty(rootLower))
@@ -147,7 +148,7 @@ internal static partial class Signatures
             bool xmlWellFormed = xmlComplete && TryXmlWellFormed(headStr, out _);
             addCandidate(ext, "application/xml", "Medium", "text:xml", ext == "xml" ? null : $"xml:decl-{ext}", xmlWellFormed ? xmlWellFormedBoost : 0, null);
         }
-        if (head.IndexOf("<!DOCTYPE html"u8) >= 0 || head.IndexOf("<html"u8) >= 0)
+        if (LooksLikeHtmlDocument(headLower, rootLower))
             addCandidate("html", "text/html", "Medium", "text:html", null, 0, htmlHasScript);
     }
 }
