@@ -114,27 +114,30 @@ public static partial class FileInspector
         string? declared = declaredExtension?.Trim().TrimStart('.').ToLowerInvariant();
         bool canRefine = !det.IsDangerous && ext is ("txt" or "qp" or "hex" or "b64");
         bool tryXmlWithoutDeclaration = canRefine && declared == "xml";
-        string? commentRoot = declared switch
+        (string Name, string NamespaceUri)? policyRoot = declared switch
         {
-            "cmtx" => "policyComments",
-            "cmtl" => "commentDefinitionResources",
+            "cmtx" => ("policyComments", "http://www.microsoft.com/GroupPolicy/CommentDefinitions"),
+            "cmtl" => ("commentDefinitionResources", "http://www.microsoft.com/GroupPolicy/CommentDefinitions"),
+            "tmplx" => ("policyTemplate", "http://www.microsoft.com/GroupPolicy/TemplateDefinitions"),
+            "tmpll" => ("templateDefinitionResources", "http://www.microsoft.com/GroupPolicy/TemplateDefinitions"),
             _ => null
         };
-        bool tryGroupPolicyComment = commentRoot != null && (canRefine || ext == "xml");
+        bool tryConnectSchema = declared == "dsml";
+        bool tryXmlSubtype = (policyRoot != null || tryConnectSchema) && (canRefine || ext == "xml");
         bool tryDeclaredJson = canRefine && declared == "json";
         bool tryDeclaredLines = (canRefine || ext == "json") && declared is ("jsonl" or "ndjson");
         bool jsonLines = ext == "ndjson" || tryDeclaredLines;
         bool knownJson = ext is "json" or "ndjson";
         bool validateJson = knownJson || tryDeclaredJson || jsonLines;
-        string? knownFormat = knownJson ? "json" : tryGroupPolicyComment && ext == "xml" ? "xml" : null;
-        if (!tryDeclaredLines && !tryGroupPolicyComment && ext is ("xml" or "json" or "ndjson") &&
+        string? knownFormat = knownJson ? "json" : tryXmlSubtype && ext == "xml" ? "xml" : null;
+        if (!tryDeclaredLines && !tryXmlSubtype && ext is ("xml" or "json" or "ndjson") &&
             det.StructuredValidation == StructuredValidationOutcome.Passed)
             return;
         if (ext == "admx" || ext == "adml")
         {
             if (skipAdmxAdml) return;
         }
-        else if (ext != "json" && ext != "xml" && !tryXmlWithoutDeclaration && !tryGroupPolicyComment && !tryDeclaredJson && !jsonLines)
+        else if (ext != "json" && ext != "xml" && !tryXmlWithoutDeclaration && !tryXmlSubtype && !tryDeclaredJson && !jsonLines)
         {
             return;
         }
@@ -151,7 +154,7 @@ public static partial class FileInspector
 
         long len = -1;
         try { len = stream.Length; } catch { len = -1; }
-        if ((tryXmlWithoutDeclaration || tryGroupPolicyComment || tryDeclaredJson || tryDeclaredLines) && (len <= 0 || len > budget))
+        if ((tryXmlWithoutDeclaration || tryXmlSubtype || tryDeclaredJson || tryDeclaredLines) && (len <= 0 || len > budget))
         {
             if (knownFormat != null) MarkStructuredValidationSkipped(det, knownFormat + ":validation-size-limit");
             return;
@@ -181,7 +184,7 @@ public static partial class FileInspector
         }
 
         bool complete = len > 0 && n >= len;
-        if ((validateJson || tryGroupPolicyComment) && !complete)
+        if ((validateJson || tryXmlSubtype) && !complete)
         {
             if (knownFormat != null)
                 MarkStructuredValidationSkipped(det, knownFormat + (budgetLimited ? ":validation-size-limit" : ":validation-incomplete"));
@@ -189,12 +192,11 @@ public static partial class FileInspector
         }
         if (n <= 0) return;
 
-        if (tryXmlWithoutDeclaration || tryGroupPolicyComment)
+        if (tryXmlWithoutDeclaration || tryXmlSubtype)
         {
             if (!complete) return;
             using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
-            (string, string)? requiredRoot = commentRoot == null ? null : (commentRoot, "http://www.microsoft.com/GroupPolicy/CommentDefinitions");
-            if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true, requiredRoot: requiredRoot) == StructuredValidationOutcome.Passed)
+            if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true, requiredRoot: policyRoot, requireConnectSchema: tryConnectSchema) == StructuredValidationOutcome.Passed)
             {
                 ApplyValidatedTextType(det, declared!);
             }
@@ -316,7 +318,7 @@ public static partial class FileInspector
         det.MimeType = extension switch
         {
             "ndjson" => "application/x-ndjson",
-            "cmtx" or "cmtl" => "application/xml",
+            "cmtx" or "cmtl" or "tmplx" or "tmpll" or "dsml" => "application/xml",
             _ => "application/" + extension
         };
         if (charsetStart >= 0) det.MimeType += existingMime!.Substring(charsetStart);

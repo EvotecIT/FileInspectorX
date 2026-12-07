@@ -100,6 +100,9 @@ internal static partial class Signatures
             if (TryDetectRtf(in ctx, out result))
                 return FinalizeResult(ref result, in ctx);
 
+            if (TryDetectWindowsAdministrativeText(in ctx, out result))
+                return FinalizeResult(ref result, in ctx);
+
             if (TryDetectEncodedBlocks(in ctx, out result))
                 return FinalizeResult(ref result, in ctx);
 

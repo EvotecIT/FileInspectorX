@@ -23,7 +23,7 @@ public static partial class FileInspector
     }
 
     private static StructuredValidationOutcome ValidateXmlWellFormed(Func<XmlReaderSettings, XmlReader> openReader, int sampleLength, out string? issue,
-        bool genericXmlOnly = false, (string Name, string NamespaceUri)? requiredRoot = null)
+        bool genericXmlOnly = false, (string Name, string NamespaceUri)? requiredRoot = null, bool requireConnectSchema = false)
     {
         issue = "xml:validation-error";
         try
@@ -37,6 +37,7 @@ public static partial class FileInspector
             var timer = timeoutTicks > 0 ? System.Diagnostics.Stopwatch.StartNew() : null;
             using var reader = openReader(settings);
             bool hasRoot = false;
+            bool hasConnectDirectorySchema = false;
             while (reader.Read())
             {
                 InspectionOperation.CheckCancellation();
@@ -51,12 +52,25 @@ public static partial class FileInspector
                         return StructuredValidationOutcome.Failed;
                     if (genericXmlOnly && !hasRoot && IsSpecializedMarkupRoot(reader))
                         return StructuredValidationOutcome.Failed;
+                    if (requireConnectSchema && !hasConnectDirectorySchema && reader.Depth <= 2)
+                    {
+                        const string dsmlNamespace = "http://www.dsml.org/DSML";
+                        var expected = reader.Depth switch
+                        {
+                            0 => ("schema", string.Empty),
+                            1 => ("dsml", dsmlNamespace),
+                            _ => ("directory-schema", dsmlNamespace)
+                        };
+                        if (reader.LocalName != expected.Item1 || reader.NamespaceURI != expected.Item2)
+                            return StructuredValidationOutcome.Failed;
+                        hasConnectDirectorySchema = reader.Depth == 2;
+                    }
                     hasRoot = true;
                     if (reader.Depth > 256)
                     { issue = "xml:validation-depth-limit"; return StructuredValidationOutcome.Skipped; }
                 }
             }
-            if (!hasRoot) return StructuredValidationOutcome.Failed;
+            if (!hasRoot || requireConnectSchema && !hasConnectDirectorySchema) return StructuredValidationOutcome.Failed;
             issue = null;
             return StructuredValidationOutcome.Passed;
         }

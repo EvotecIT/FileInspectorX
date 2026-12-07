@@ -72,7 +72,8 @@ internal static partial class Signatures
                     else
                     {
                         quoted = false;
-                        hasQuotedFields = true;
+                        hasQuotedFields |= i + 1 == sample.Length || sample[i + 1] == delimiter ||
+                                           sample[i + 1] is ((byte)'\r' or (byte)'\n');
                     }
                 }
                 continue;

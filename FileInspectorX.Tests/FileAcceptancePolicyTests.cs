@@ -19,12 +19,14 @@ public sealed class FileAcceptancePolicyTests
     }
 
     [Theory]
-    [InlineData("cmtx", "policyComments")]
-    [InlineData("cmtl", "commentDefinitionResources")]
-    public void GroupPolicyCommentsRequireTheMatchingXmlRoot(string extension, string root)
+    [InlineData("cmtx", "policyComments", "CommentDefinitions")]
+    [InlineData("cmtl", "commentDefinitionResources", "CommentDefinitions")]
+    [InlineData("tmplx", "policyTemplate", "TemplateDefinitions")]
+    [InlineData("tmpll", "templateDefinitionResources", "TemplateDefinitions")]
+    public void GroupPolicyXmlRequiresTheMatchingRoot(string extension, string root, string namespaceName)
     {
         string file = "comment." + extension;
-        const string schema = "http://www.microsoft.com/GroupPolicy/CommentDefinitions";
+        string schema = "http://www.microsoft.com/GroupPolicy/" + namespaceName;
         string xml = $"<{root} xmlns=\"{schema}\" revision=\"1.0\" schemaVersion=\"1.0\"></{root}>";
 
         var result = Inspect(xml, file);
@@ -35,6 +37,20 @@ public sealed class FileAcceptancePolicyTests
 
         foreach (string invalid in new[] { xml.Replace(schema, "urn:other"), xml.Replace(root, "other"), xml + "<other/>" })
             Assert.Equal(FileAcceptanceDecision.Rejected, FileInspector.EvaluateAcceptance(Inspect(invalid, file), file).Decision);
+    }
+
+    [Theory]
+    [InlineData("<schema><d:dsml xmlns:d=\"http://www.dsml.org/DSML\"><d:directory-schema /></d:dsml></schema>", true)]
+    [InlineData("<schema><d:dsml xmlns:d=\"urn:other\"><d:directory-schema /></d:dsml></schema>", false)]
+    [InlineData("<schema><d:dsml xmlns:d=\"http://www.dsml.org/DSML\" /></schema>", false)]
+    [InlineData("<schema><d:dsml xmlns:d=\"http://www.dsml.org/DSML\"><d:directory-schema /></d:dsml></schema><other />", false)]
+    public void ConnectDsmlNeedsTheNamespaceAndDirectorySchema(string content, bool expected)
+    {
+        const string file = "connector.dsml";
+        var result = Inspect(content, file);
+        var verdict = FileInspector.EvaluateAcceptance(result, file);
+        Assert.Equal(expected ? FileAcceptanceDecision.Accepted : FileAcceptanceDecision.Rejected, verdict.Decision);
+        if (expected) Assert.Equal("dsml", result.Detection?.Extension);
     }
 
     [Theory]
@@ -53,11 +69,35 @@ public sealed class FileAcceptancePolicyTests
     [InlineData("settings.yaml", "yml", "service:read: true\nservice:write: false\n")]
     [InlineData("measurements.tsv", "tsv", "12\"\tboard\n8\"\trod\n")]
     [InlineData("labels.tsv", "tsv", "A\t\"x,y\"\nB\t\"p,q\"\n")]
+    [InlineData("labels.tsv", "tsv", "\"A\"\t\"x,y\"\n\"B\"\t\"p,q\"\n")]
     public void TextPunctuationIsInterpretedInTheDocumentFormat(string file, string expected, string content)
     {
         var result = Inspect(content, file);
         Assert.Equal(expected, result.Detection?.Extension);
         Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Theory]
+    [InlineData("cbs", "2026-12-07 12:00:00, Info      CBS    Startup\n2026-12-07 12:00:01, Info      CBS    class update started\n")]
+    [InlineData("netlogon", "12/07 12:00:00 [MISC] [1000] starting task\n12/07 12:00:01 [SESSION] [1000] connecting\n")]
+    [InlineData("thread-trace", "[12:00:00.012] [ 12] [INFO ] deployment started\n[12:00:04.003] [ 12] [WARN ] service stopped\n")]
+    [InlineData("mrt", "----------\nMicrosoft Windows Malicious Software Removal Tool v5.1\nStarted On Mon Dec 7 12:00:00 2026\nResults Summary\n")]
+    [InlineData("msi", "=== Verbose logging started: 12/07/2026  12:00:00 ===\nMSI (c) (14:80) [12:00:00:210]: Resetting cached policy values\n")]
+    public void KnownAdministrativeLogRecordsDetermineTheType(string format, string content)
+    {
+        var result = Inspect(content, "admin.log");
+        Assert.Equal("text:log-windows-" + format, result.Detection?.Reason);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, "admin.log").Decision);
+    }
+
+    [Fact]
+    public void ScriptWithCommentedLogRecordsKeepsItsExecutableType()
+    {
+        const string file = "admin.log";
+        const string content = "#!/usr/bin/env pwsh\n<#\n2026-12-07 12:00:00, Info      CBS    Startup\n2026-12-07 12:00:01, Info      CBS    Session started\n#>\nWrite-Output 'example'\n";
+        var result = Inspect(content, file);
+        Assert.Equal("ps1", result.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Rejected, FileInspector.EvaluateAcceptance(result, file).Decision);
     }
 
     [Theory]

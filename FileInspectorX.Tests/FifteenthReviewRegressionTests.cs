@@ -34,10 +34,13 @@ public sealed class FifteenthReviewRegressionTests
     public void MachOAcceptsDefinedGpuFileTypes(uint fileType)
         => AssertParity(ThinMachO(fileType), "macho", "Medium");
 
-    [Fact]
-    public void EvtxValidatesEveryDeclaredChunkHeader()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void EvtxValidatesEveryDeclaredChunkHeader(byte minorVersion)
     {
         byte[] valid = Evtx(chunkCount: 2);
+        valid[0x24] = minorVersion;
         AssertParity(valid, "evtx", "Medium");
         valid[4096 + 65536] = 0;
         AssertNotDetectedAs(valid, "evtx");

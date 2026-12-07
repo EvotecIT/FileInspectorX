@@ -282,7 +282,7 @@ internal static partial class Signatures {
         ushort blockSize = ReadUInt16LittleEndian(src, 0x28);
         chunkCount = ReadUInt16LittleEndian(src, 0x2A);
         requiredLength = 4096L + chunkCount * 65536L;
-        return headerSize == 128 && major == 3 && minor == 1 && blockSize == 4096 && chunkCount != 0 &&
+        return headerSize == 128 && major == 3 && minor is (1 or 2) && blockSize == 4096 && chunkCount != 0 &&
                (!completeLength.HasValue || completeLength.Value >= 0 && requiredLength <= completeLength.Value);
     }
 
