@@ -168,9 +168,9 @@ internal static partial class Signatures
                 result = new ContentTypeDetectionResult { Extension = ext, MimeType = "application/xml", Confidence = "Medium", Reason = "text:xml", ReasonDetails = ext == "xml" ? null : $"xml:decl-{ext}" };
                 return true;
             }
-            if (LooksLikeHtmlDocument(headLower, root))
+            if (LooksLikeHtmlDocument(headLower, root, out var htmlDetails))
             {
-                result = new ContentTypeDetectionResult { Extension = "html", MimeType = "text/html", Confidence = "Medium", Reason = "text:html" };
+                result = new ContentTypeDetectionResult { Extension = "html", MimeType = "text/html", Confidence = "Medium", Reason = "text:html", ReasonDetails = htmlDetails };
                 return true;
             }
         }

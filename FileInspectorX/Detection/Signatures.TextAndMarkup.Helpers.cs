@@ -404,8 +404,11 @@ internal static partial class Signatures
         return null;
     }
 
-    private static bool LooksLikeHtmlDocument(string lower, string? root)
+    internal const string HtmlAmbiguousRawTextEvidence = "html:raw-text-only";
+
+    private static bool LooksLikeHtmlDocument(string lower, string? root, out string? details)
     {
+        details = null;
         var start = lower.AsSpan().TrimStart();
         while (start.StartsWith("<!--".AsSpan(), StringComparison.Ordinal))
         {
@@ -424,10 +427,23 @@ internal static partial class Signatures
 
         // HTML permits an omitted html start tag. Require evidence inside the head
         // before treating a root named head as HTML.
-        return string.Equals(root, "head", StringComparison.OrdinalIgnoreCase) &&
-               HasOpeningHtmlTag(start, "<head") && start.IndexOf("</head>".AsSpan()) >= 0 &&
-               (HasOpeningHtmlTag(start, "<title") || HasOpeningHtmlTag(start, "<meta") || HasOpeningHtmlTag(start, "<link"));
+        if (!string.Equals(root, "head", StringComparison.OrdinalIgnoreCase) ||
+            !HasOpeningHtmlTag(start, "<head") || start.IndexOf("</head>".AsSpan()) < 0)
+            return false;
+
+        if (HasHtmlHeadEvidence(start, preserveMarkupBlocks: true))
+            return true;
+        if (!HasHtmlHeadEvidence(start, preserveMarkupBlocks: false))
+            return false;
+
+        details = HtmlAmbiguousRawTextEvidence;
+        return true;
     }
+
+    private static bool HasHtmlHeadEvidence(ReadOnlySpan<char> head, bool preserveMarkupBlocks) =>
+        HasOpeningHtmlTag(head, "<title", preserveMarkupBlocks) ||
+        HasOpeningHtmlTag(head, "<meta", preserveMarkupBlocks) ||
+        HasOpeningHtmlTag(head, "<link", preserveMarkupBlocks);
 
     internal const string RdfXmlNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
     internal const string RdfXmlMime = "application/rdf+xml";
@@ -454,14 +470,14 @@ internal static partial class Signatures
 
     private static bool IsTagNameBoundary(char value) => value == '>' || IsHtmlWhitespace(value);
 
-    private static bool HasOpeningHtmlTag(ReadOnlySpan<char> lower, string startTag)
+    private static bool HasOpeningHtmlTag(ReadOnlySpan<char> lower, string startTag, bool preserveMarkupBlocks = true)
     {
         while (true)
         {
             int marker = lower.IndexOf('<');
             if (marker < 0) return false;
             var tag = lower.Slice(marker);
-            int? blockEnd = FindMarkupBlockEnd(tag, allowProcessingInstructions: true);
+            int? blockEnd = FindMarkupBlockEnd(tag);
             if (blockEnd is int end)
             {
                 if (end < 0) return false;
@@ -481,7 +497,7 @@ internal static partial class Signatures
             string? closing = MatchesHtmlTag(tag, "<script") ? "</script" : MatchesHtmlTag(tag, "<style") ? "</style" : null;
             if (closing != null)
             {
-                int close = FindHtmlRawTextEnd(lower, closing);
+                int close = FindHtmlRawTextEnd(lower, closing, preserveMarkupBlocks);
                 if (close < 0) return false;
                 lower = lower.Slice(close);
             }
@@ -491,7 +507,7 @@ internal static partial class Signatures
     private static bool MatchesHtmlTag(ReadOnlySpan<char> tag, string prefix) =>
         tag.Length > prefix.Length && tag.StartsWith(prefix.AsSpan(), StringComparison.Ordinal) && IsTagNameBoundary(tag[prefix.Length]);
 
-    private static int? FindMarkupBlockEnd(ReadOnlySpan<char> tag, bool allowProcessingInstructions)
+    private static int? FindMarkupBlockEnd(ReadOnlySpan<char> tag)
     {
         int start;
         string terminator;
@@ -505,7 +521,7 @@ internal static partial class Signatures
             start = 9;
             terminator = "]]>";
         }
-        else if (allowProcessingInstructions && tag.StartsWith("<?".AsSpan(), StringComparison.Ordinal))
+        else if (tag.StartsWith("<?".AsSpan(), StringComparison.Ordinal))
         {
             start = 2;
             terminator = "?>";
@@ -519,7 +535,7 @@ internal static partial class Signatures
         return end < 0 ? -1 : start + end + terminator.Length;
     }
 
-    private static int FindHtmlRawTextEnd(ReadOnlySpan<char> text, string closingTag)
+    private static int FindHtmlRawTextEnd(ReadOnlySpan<char> text, string closingTag, bool preserveMarkupBlocks)
     {
         int position = 0;
         while (position < text.Length)
@@ -534,9 +550,10 @@ internal static partial class Signatures
                 return end < 0 ? -1 : position + end + 1;
             }
 
-            // XML can embed markup-shaped text in comments or CDATA here.
-            // Script strings can also contain a literal <? without a terminator.
-            int? blockEnd = FindMarkupBlockEnd(tag, allowProcessingInstructions: false);
+            // First preserve comments, CDATA and processing instructions when
+            // looking for head evidence. In the HTML fallback a literal opener
+            // inside script or style cannot swallow its actual closing tag.
+            int? blockEnd = preserveMarkupBlocks ? FindMarkupBlockEnd(tag) : null;
             if (blockEnd == -1) return -1;
             position += blockEnd ?? 1;
         }

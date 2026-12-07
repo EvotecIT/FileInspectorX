@@ -143,18 +143,20 @@ internal static partial class Signatures
                 addCandidate("adml", "application/xml", admlHigh ? "High" : "Medium", "text:adml", details, xmlWellFormed ? xmlWellFormedBoost : 0, null);
             }
         }
+        bool hasXmlDeclaration = HasXmlDeclaration(head);
         if (rdfXml)
         {
             addCandidate("xml", RdfXmlMime, "Medium", "text:xml", "xml:rdf-root", 0, null);
         }
-        else if (HasXmlDeclaration(head))
+        else if (hasXmlDeclaration)
         {
             var ext = declaredAdmx ? "admx" : (declaredAdml ? "adml" : "xml");
             bool xmlComplete = LooksLikeCompleteXml(headLower, null);
             bool xmlWellFormed = xmlComplete && TryXmlWellFormed(headStr, out _);
             addCandidate(ext, "application/xml", "Medium", "text:xml", ext == "xml" ? null : $"xml:decl-{ext}", xmlWellFormed ? xmlWellFormedBoost : 0, null);
         }
-        if (LooksLikeHtmlDocument(headLower, rootLower))
-            addCandidate("html", "text/html", "Medium", "text:html", null, 0, htmlHasScript);
+        if (LooksLikeHtmlDocument(headLower, rootLower, out var htmlDetails) &&
+            !(hasXmlDeclaration && htmlDetails == HtmlAmbiguousRawTextEvidence))
+            addCandidate("html", "text/html", "Medium", "text:html", htmlDetails, 0, htmlHasScript);
     }
 }

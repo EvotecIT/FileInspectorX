@@ -128,6 +128,10 @@ public class TextDetectionsTests {
     [InlineData("<head><script>var prefix = '<?';</script><title>Inventory</title></head><body>Counted</body>")]
     [InlineData("<head><script data-note=owner's>window.alert('loaded');</script><title>Inventory</title></head><body>Counted</body>")]
     [InlineData("<head><style data-filter=rule=\"priority>p { color: red; }</style><meta charset=utf-8></head><body>Ready</body>")]
+    [InlineData("<head><style>p::before { content: \"<!--\"; }</style><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><script>const marker = '<!--';</script><title>Inventory</title></head><body><!-- Catalog -->Counted</body>")]
+    [InlineData("<head><style>p::before { content: \"<![CDATA[\"; }</style><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><script><!--<script></script><div data-template=\"x>--></script><title>Inventory</title></head><body>Counted</body>")]
     public void LegacyHtmlWithInlineScriptKeepsHtmlAsTheDocumentType(string html)
     {
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "txt");
@@ -135,6 +139,16 @@ public class TextDetectionsTests {
         Assert.NotNull(result);
         Assert.Equal("html", result!.Extension);
         Assert.Equal("text/html", result.MimeType);
+    }
+
+    [Fact]
+    public void HtmlWithOmittedRootAndXmlExtensionKeepsHtmlWhenXmlValidationFails()
+    {
+        const string html = "<head><style>p::before { content: \"<!--\"; }</style><title>Inventory</title></head><body>Counted</body>";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "xml");
+
+        Assert.Equal("html", result?.Extension);
     }
 
     [Theory]
@@ -148,6 +162,41 @@ public class TextDetectionsTests {
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(xml), declaredExtension: "xml");
 
         Assert.Equal("xml", result?.Extension);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("txt", false)]
+    [InlineData("xml", false)]
+    [InlineData("xml", true)]
+    public void ValidXmlDiscardsHtmlEvidenceFoundOnlyInsideRawText(string? declaredExtension, bool declaration)
+    {
+        const string xml = "<head><script><![CDATA[</script><title>Schedule</title>]]></script><counter>7</counter></head>";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(declaration ? "<?xml version='1.0'?>" + xml : xml);
+        using var stream = new MemoryStream(bytes);
+
+        var memoryDetection = FileInspector.Detect(bytes, declaredExtension: declaredExtension);
+        var streamDetection = FileInspector.Detect(stream, declaredExtension: declaredExtension);
+
+        foreach (var detection in new[] { memoryDetection, streamDetection })
+        {
+            Assert.NotNull(detection);
+            Assert.Equal("xml", detection!.Extension);
+            Assert.Equal(StructuredValidationOutcome.Passed, detection.StructuredValidation);
+            Assert.False(detection.IsDangerous);
+            Assert.DoesNotContain(detection.Candidates ?? Array.Empty<ContentTypeDetectionCandidate>(), candidate => candidate.Extension == "html");
+            Assert.DoesNotContain(detection.Alternatives ?? Array.Empty<ContentTypeDetectionCandidate>(), candidate => candidate.Extension == "html");
+        }
+    }
+
+    [Fact]
+    public void ExplicitHtmlHintResolvesAHeadThatAlsoParsesAsXml()
+    {
+        const string markup = "<head><script><![CDATA[</script><title>Schedule</title>]]></script><counter>7</counter></head>";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(markup), declaredExtension: "html");
+
+        Assert.Equal("html", result?.Extension);
     }
 
     [Fact]

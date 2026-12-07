@@ -119,7 +119,11 @@ public static partial class FileInspector
         // Format-specific matches stay in charge of their own content.
         string? declared = declaredExtension?.Trim().TrimStart('.').ToLowerInvariant();
         bool canRefine = !det.IsDangerous && ext is ("txt" or "qp" or "hex" or "b64");
-        bool tryXmlWithoutDeclaration = canRefine && declared == "xml";
+        // A bare head with evidence found only through HTML raw-text rules can
+        // also be XML. Preserve explicit HTML intent and require full XML proof.
+        bool tryAmbiguousHtmlAsXml = ext == "html" && det.ReasonDetails == Signatures.HtmlAmbiguousRawTextEvidence &&
+            declared is not ("html" or "htm" or "xhtml");
+        bool tryXmlWithoutDeclaration = tryAmbiguousHtmlAsXml || (canRefine && declared == "xml");
         (string Name, string NamespaceUri)? policyRoot = declared switch
         {
             "cmtx" => ("policyComments", "http://www.microsoft.com/GroupPolicy/CommentDefinitions"),
@@ -213,7 +217,15 @@ public static partial class FileInspector
             using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
             if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true, requiredRoot: policyRoot, requireConnectSchema: tryConnectSchema) == StructuredValidationOutcome.Passed)
             {
-                ApplyValidatedTextType(det, declared!);
+                if (tryAmbiguousHtmlAsXml)
+                {
+                    // This HTML evidence came only from treating XML character
+                    // data as tags. Keep other independently detected candidates.
+                    det.Candidates = det.Candidates?.Where(candidate => candidate.Extension != "html").ToArray();
+                    det.Alternatives = det.Alternatives?.Where(candidate => candidate.Extension != "html").ToArray();
+                    det.IsDangerous = DangerousExtensions.IsDangerous("xml");
+                }
+                ApplyValidatedTextType(det, tryXmlSubtype ? declared! : "xml");
             }
             else if (ext == "xml")
             {
