@@ -6,6 +6,7 @@ internal static partial class Signatures
     {
         public readonly ReadOnlySpan<byte> Data;
         public readonly ReadOnlySpan<byte> Head;
+        public readonly bool CompleteHead;
         public readonly string HeadStr;
         public readonly string HeadLower;
         public readonly string Decl;
@@ -30,6 +31,7 @@ internal static partial class Signatures
         public TextContext(
             ReadOnlySpan<byte> data,
             ReadOnlySpan<byte> head,
+            bool completeHead,
             string headStr,
             string headLower,
             string decl,
@@ -53,6 +55,7 @@ internal static partial class Signatures
         {
             Data = data;
             Head = head;
+            CompleteHead = completeHead;
             HeadStr = headStr;
             HeadLower = headLower;
             Decl = decl;
@@ -76,7 +79,8 @@ internal static partial class Signatures
         }
     }
 
-    internal static bool TryMatchText(ReadOnlySpan<byte> src, out ContentTypeDetectionResult? result, string? declaredExtension = null)
+    internal static bool TryMatchText(ReadOnlySpan<byte> src, out ContentTypeDetectionResult? result,
+        string? declaredExtension = null, bool completeInput = true)
     {
         result = null;
         if (src.Length == 0) return false;
@@ -84,7 +88,7 @@ internal static partial class Signatures
         char[]? transcodeChars = null;
         try
         {
-            if (!TryPrepareTextContext(src, declaredExtension, ref transcodeBytes, ref transcodeChars, out var ctx))
+            if (!TryPrepareTextContext(src, declaredExtension, completeInput, ref transcodeBytes, ref transcodeChars, out var ctx))
                 return false;
 
             // Short JSON scalars can fall below the ordinary plain-text signature's minimum length.
@@ -103,13 +107,16 @@ internal static partial class Signatures
             if (TryDetectWindowsAdministrativeText(in ctx, out result))
                 return FinalizeResult(ref result, in ctx);
 
+            if (TryDetectMailEnvelope(ctx.Head, out bool email, out result))
+                return FinalizeResult(ref result, in ctx);
+
             if (TryDetectEncodedBlocks(in ctx, out result))
                 return FinalizeResult(ref result, in ctx);
 
             // Structurally recognizable configuration formats own their contents, including
             // string values that happen to contain script snippets. Active script detection
             // remains ahead of passive logs and plain text below.
-            if (TryDetectStructuredText(in ctx, out result))
+            if (TryDetectStructuredText(in ctx, email, out result))
                 return FinalizeResult(ref result, in ctx);
 
             // Active script content takes precedence over passive text formats. This prevents
@@ -141,6 +148,7 @@ internal static partial class Signatures
     private static bool TryPrepareTextContext(
         ReadOnlySpan<byte> src,
         string? declaredExtension,
+        bool completeInput,
         ref byte[]? transcodeBytes,
         ref char[]? transcodeChars,
         out TextContext ctx)
@@ -235,7 +243,9 @@ internal static partial class Signatures
                 }
                 if (transcodeEnc == null && bomCharset == null)
                 {
-                    if (!TryStripSparseNuls(data, out var strippedBytes, out var strippedLength))
+                    int stripLength = Math.Min(data.Length, Math.Max(256, OperationSettings.DetectionReadBudgetBytes));
+                    completeInput &= stripLength == data.Length;
+                    if (!TryStripSparseNuls(data.Slice(0, stripLength), out var strippedBytes, out var strippedLength))
                         return false;
                     transcodeBytes = strippedBytes;
                     data = strippedBytes.AsSpan(0, strippedLength);
@@ -263,6 +273,7 @@ internal static partial class Signatures
                 if (maxBytes <= bytesPerChar) return false;
                 int mod = maxBytes % bytesPerChar;
                 if (mod != 0) maxBytes -= mod;
+                completeInput &= maxBytes == remaining;
 
                 byte[]? rented = null;
                 try
@@ -327,6 +338,7 @@ internal static partial class Signatures
         ctx = new TextContext(
             data,
             head,
+            completeInput && head.Length == data.Length - start,
             headStr,
             headLower,
             decl,
@@ -355,7 +367,6 @@ internal static partial class Signatures
     {
         strippedBytes = null;
         strippedLength = 0;
-        source = source.Slice(0, Math.Min(source.Length, Math.Max(256, OperationSettings.DetectionReadBudgetBytes)));
         int nulCount = 0;
         for (int i = 0; i < source.Length; i++)
         {
@@ -395,7 +406,17 @@ internal static partial class Signatures
     private static bool FinalizeResult(ref ContentTypeDetectionResult? result, in TextContext ctx)
     {
         if (result == null) return false;
+        if (result.Extension == "txt" && ctx.Head.Length > 0 && ctx.Head[0] != (byte)'<')
+        {
+            int declaration = ctx.Head.IndexOf("\n<?xml"u8);
+            if (declaration >= 0 && HasXmlDeclaration(ctx.Head.Slice(declaration + 1)))
+                result.ReasonDetails = string.IsNullOrEmpty(result.ReasonDetails) ? EmbeddedXmlDeclaration :
+                    result.ReasonDetails + ";" + EmbeddedXmlDeclaration;
+        }
         result = AttachAlternatives(result, ctx.Head, ctx.HeadStr, ctx.HeadLower, ctx.Decl);
         return true;
     }
+
+    internal const string EmbeddedXmlDeclaration = "text:embedded-xml-declaration";
+    internal const string PipeAssignmentList = "text:pipe-assignment-list";
 }

@@ -3,6 +3,202 @@ using Xunit;
 namespace FileInspectorX.Tests;
 
 public class TextDetectionsTests {
+    [Theory]
+    [InlineData("2031.283.06:09:10.12;station opened\n2031.283.06:09:11.05;antenna,ready\n2031.283.06:09:11.32;sample,1,2,3\n", null, "log", "text/plain")]
+    [InlineData("lobby=1|2\nwarehouse=3|4\nworkshop=5|6\n", null, "txt", "text/plain")]
+    [InlineData("lobby=1|2\nwarehouse=3|4\nworkshop=5|6\n", "csv", "csv", "text/csv")]
+    [InlineData("shelf=A|count|location\nshelf=B|6|lobby\nshelf=C|8|warehouse\n", null, "csv", "text/csv")]
+    [InlineData("shelf=A|location\nshelf=B|lobby\nshelf=C|warehouse\n", null, "csv", "text/csv")]
+    public void ClassifiesTextRecordsByStructure(string text, string? declaredExtension, string expectedExtension, string expectedMime)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text), declaredExtension: declaredExtension);
+
+        Assert.Equal(expectedExtension, result?.Extension);
+        Assert.Equal(expectedMime, result?.MimeType);
+    }
+
+    [Fact]
+    public void FixedWidthRowsAreNotAStandaloneBase64Payload()
+    {
+        string text = "time      status  reading\n" + new string('_', 80) + "\n" +
+                      string.Concat(Enumerable.Range(0, 40).Select(i => $"20310611 {i:D4} OK       12345678\n"));
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text));
+
+        Assert.Equal("text/plain", result?.MimeType);
+    }
+
+    [Fact]
+    public void NumberedReportLinesAreNotAStandaloneHexPayload()
+    {
+        string text = "sample 1 found with 250 records, describing count\n\tlocation (6.2,-4.7,5.1)\n" +
+                      string.Concat(Enumerable.Range(100, 250).Select(i => $"\t{i}\n"));
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text), declaredExtension: "log");
+
+        Assert.Equal("log", result?.Extension);
+    }
+
+    [Theory]
+    [InlineData(false, "eml", "message/rfc822")]
+    [InlineData(true, "mbox", "application/mbox")]
+    public void MailEnvelopeIsRecognizedAfterABoundedSeriesOfExtensionHeaders(bool mailbox, string extension, string mime)
+    {
+        string message = (mailbox ? "From report@example.invalid Wed Jun 11 08:09:10 2031\n" : "") +
+                         string.Concat(Enumerable.Range(0, 28).Select(i => $"X-Trace-{i}: Checked\n")) +
+                         "From: report@example.invalid\nTo: inventory@example.invalid\n" +
+                         "Date: Wed, 11 Jun 2031 08:09:10 +0000\nSubject: Shelf count\n\nReport complete.\n";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(message));
+
+        Assert.Equal(extension, result?.Extension);
+        Assert.Equal(mime, result?.MimeType);
+    }
+
+    [Theory]
+    [InlineData("", "eml")]
+    [InlineData("From report@example.invalid Wed Jun 11 08:09:10 2031\n", "mbox")]
+    [InlineData("From MAILER-DAEMON Wed Jun 11 08:09:10 2031\n", "mbox")]
+    public void MailWithQuotedPrintableBodyKeepsTheEnvelopeFormat(string separator, string extension)
+    {
+        string message = separator + "From: report@example.invalid\nTo: inventory@example.invalid\n" +
+                         "Date: Wed, 11 Jun 2031 08:09:10 +0000\nSubject: Monthly inventory\n" +
+                         "Content-Transfer-Encoding: quoted-printable\n\nShelf=20count=3A 12\n";
+
+        Assert.Equal(extension, FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(message))?.Extension);
+    }
+
+    [Theory]
+    [InlineData("<?xml version='1.0'?><graph:RDF xmlns:graph='http://www.w3.org/1999/02/22-rdf-syntax-ns#'/>", "application/rdf+xml")]
+    [InlineData("<?xml version='1.0'?><graph:RDF xmlns:graph='urn:example:graph' xmlns:unused='http://www.w3.org/1999/02/22-rdf-syntax-ns#'/>", "application/xml")]
+    public void RdfXmlSubtypeRequiresQualifiedRoot(string xml, string mime)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        Assert.Equal("xml", result?.Extension);
+        Assert.Equal(mime, result?.MimeType);
+        Assert.Equal(mime == "application/xml", FileInspector.CompareDeclared("rdf", result).Mismatch);
+    }
+
+    [Fact]
+    public void SlashDatedLogEntriesWithIndentedDetailsDetectAsLog()
+    {
+        const string log = "4/7/2032 1:08:05 PM: Backup started\n  location: archive\n" +
+                           "4/7/2032 1:08:12 PM: Backup completed\n  result: success\n";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(log), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("log", result!.Extension);
+        Assert.Equal("text/plain", result.MimeType);
+    }
+
+    [Fact]
+    public void FoldedMailHeadersKeepATableInTheBodyFromDecidingTheFormat()
+    {
+        const string email = "X-Delivery-Note: accepted;\r\n\tquery=finished\r\n" +
+                             "From: sender@example.invalid\r\nTo: recipient@example.invalid\r\n" +
+                             "Date: Wed, 7 Apr 2032 13:08:05 +0000\r\n\r\n" +
+                             "[schedule.daily]\r\ntime = 13:08:05\r\n";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(email), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("eml", result!.Extension);
+        Assert.Equal("message/rfc822", result.MimeType);
+    }
+
+    [Theory]
+    [InlineData("From: lobby\nTo: warehouse\n\nschedule: daily\nenabled: true\n")]
+    [InlineData("from: scheduler@example.invalid\nto: operations@example.invalid\ndate: 2034-06-11\n\nenabled: true\n")]
+    public void RoutingSettingsWithFromAndToKeysDetectAsYaml(string yaml)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(yaml), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("yml", result!.Extension);
+        Assert.Equal("application/x-yaml", result.MimeType);
+    }
+
+    [Theory]
+    [InlineData("<HTML><HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY></HTML>")]
+    [InlineData("\r\n <HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY>")]
+    [InlineData("<!-- generated > archived -->\n<!-- overview -->\n<!DOCTYPE html>\n<title>Report</title><p>Finished</p><script>window.alert('finished');</script>")]
+    [InlineData("<head><!-- <title-fragment> is a placeholder --><title>Inventory</title></head><body><script>window.alert('loaded');</script></body>")]
+    [InlineData("<head><script>var prefix = '<?';</script><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><script data-note=owner's>window.alert('loaded');</script><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><style data-filter=rule=\"priority>p { color: red; }</style><meta charset=utf-8></head><body>Ready</body>")]
+    [InlineData("<head><style>p::before { content: \"<!--\"; }</style><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><script>const marker = '<!--';</script><title>Inventory</title></head><body><!-- Catalog -->Counted</body>")]
+    [InlineData("<head><style>p::before { content: \"<![CDATA[\"; }</style><title>Inventory</title></head><body>Counted</body>")]
+    [InlineData("<head><script><!--<script></script><div data-template=\"x>--></script><title>Inventory</title></head><body>Counted</body>")]
+    public void LegacyHtmlWithInlineScriptKeepsHtmlAsTheDocumentType(string html)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "txt");
+
+        Assert.NotNull(result);
+        Assert.Equal("html", result!.Extension);
+        Assert.Equal("text/html", result.MimeType);
+    }
+
+    [Fact]
+    public void HtmlWithOmittedRootAndXmlExtensionKeepsHtmlWhenXmlValidationFails()
+    {
+        const string html = "<head><style>p::before { content: \"<!--\"; }</style><title>Inventory</title></head><body>Counted</body>";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "xml");
+
+        Assert.Equal("html", result?.Extension);
+    }
+
+    [Theory]
+    [InlineData("<head><!-- <title>Draft</title> --><counter>3</counter></head>")]
+    [InlineData("<head><![CDATA[<title-template><title>Draft</title>]]><counter>3</counter></head>")]
+    [InlineData("<head><?render <title-draft><title>Draft</title> ?><counter>3</counter></head>")]
+    [InlineData("<head><script><![CDATA[</script><title>Schedule</title>]]></script><counter>7</counter></head>")]
+    [InlineData("<head><style><!-- </style><meta charset='utf-8'/> --></style><counter>7</counter></head>")]
+    public void TitleOutsideMarkupDoesNotTurnAnXmlHeadElementIntoHtml(string xml)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(xml), declaredExtension: "xml");
+
+        Assert.Equal("xml", result?.Extension);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("txt", false)]
+    [InlineData("xml", false)]
+    [InlineData("xml", true)]
+    public void ValidXmlDiscardsHtmlEvidenceFoundOnlyInsideRawText(string? declaredExtension, bool declaration)
+    {
+        const string xml = "<head><script><![CDATA[</script><title>Schedule</title>]]></script><counter>7</counter></head>";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(declaration ? "<?xml version='1.0'?>" + xml : xml);
+        using var stream = new MemoryStream(bytes);
+
+        var memoryDetection = FileInspector.Detect(bytes, declaredExtension: declaredExtension);
+        var streamDetection = FileInspector.Detect(stream, declaredExtension: declaredExtension);
+
+        foreach (var detection in new[] { memoryDetection, streamDetection })
+        {
+            Assert.NotNull(detection);
+            Assert.Equal("xml", detection!.Extension);
+            Assert.Equal(StructuredValidationOutcome.Passed, detection.StructuredValidation);
+            Assert.False(detection.IsDangerous);
+            Assert.DoesNotContain(detection.Candidates ?? Array.Empty<ContentTypeDetectionCandidate>(), candidate => candidate.Extension == "html");
+            Assert.DoesNotContain(detection.Alternatives ?? Array.Empty<ContentTypeDetectionCandidate>(), candidate => candidate.Extension == "html");
+        }
+    }
+
+    [Fact]
+    public void ExplicitHtmlHintResolvesAHeadThatAlsoParsesAsXml()
+    {
+        const string markup = "<head><script><![CDATA[</script><title>Schedule</title>]]></script><counter>7</counter></head>";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(markup), declaredExtension: "html");
+
+        Assert.Equal("html", result?.Extension);
+    }
+
     [Fact]
     public void Csv_Semicolon_Detected() {
         var p = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".txt");

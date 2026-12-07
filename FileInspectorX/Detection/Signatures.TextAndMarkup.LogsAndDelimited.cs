@@ -34,6 +34,12 @@ internal static partial class Signatures
             return true;
         }
 
+        if (!scriptCues && LogHeuristics.LooksLikeSlashDatedLog(headStr))
+        {
+            result = new ContentTypeDetectionResult { Extension = "log", MimeType = "text/plain", Confidence = "Low", Reason = "text:log", ReasonDetails = "log:slash-dated-timestamps" };
+            return true;
+        }
+
         // Delimiter heuristics shared by CSV/TSV + log detection
         var span = head;
         int nl = head.IndexOf((byte)'\n'); if (nl < 0) nl = head.Length;
@@ -125,7 +131,7 @@ internal static partial class Signatures
 
         if (!logCues && !scriptCues)
         {
-            var (csv, tsv) = GetDelimitedEvidence(head);
+            var (csv, tsv, pipeAssignments) = GetDelimitedEvidence(head, declaredCsv: ctx.Decl == "csv");
             if (csv != null && (csv != "csv:single-line" || tsv != "tsv:tabs-2lines"))
             {
                 result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = csv };
@@ -134,6 +140,11 @@ internal static partial class Signatures
             if (tsv != null)
             {
                 result = new ContentTypeDetectionResult { Extension = "tsv", MimeType = "text/tab-separated-values", Confidence = "Low", Reason = "text:tsv", ReasonDetails = tsv };
+                return true;
+            }
+            if (pipeAssignments)
+            {
+                result = new ContentTypeDetectionResult { Extension = "txt", MimeType = "text/plain", Confidence = "Low", Reason = "text:plain", ReasonDetails = PipeAssignmentList };
                 return true;
             }
         }

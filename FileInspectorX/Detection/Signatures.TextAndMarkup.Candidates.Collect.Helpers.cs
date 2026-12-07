@@ -109,9 +109,12 @@ internal static partial class Signatures
         CandidateAdder addCandidate,
         int xmlWellFormedBoost)
     {
-        if (head.Length < 1 || head[0] != (byte)'<') return;
+        var markup = TrimBytes(head);
+        if (markup.IsEmpty || markup[0] != (byte)'<') return;
 
-        var rootLower = TryGetXmlRootName(headLower);
+        var root = TryGetXmlRootName(headStr);
+        var rootLower = root?.ToLowerInvariant();
+        bool rdfXml = LooksLikeRdfXml(headStr, root);
         if (!string.IsNullOrEmpty(rootLower))
         {
             var rootLowerValue = rootLower!;
@@ -140,14 +143,20 @@ internal static partial class Signatures
                 addCandidate("adml", "application/xml", admlHigh ? "High" : "Medium", "text:adml", details, xmlWellFormed ? xmlWellFormedBoost : 0, null);
             }
         }
-        if (HasXmlDeclaration(head))
+        bool hasXmlDeclaration = HasXmlDeclaration(head);
+        if (rdfXml)
+        {
+            addCandidate("xml", RdfXmlMime, "Medium", "text:xml", "xml:rdf-root", 0, null);
+        }
+        else if (hasXmlDeclaration)
         {
             var ext = declaredAdmx ? "admx" : (declaredAdml ? "adml" : "xml");
             bool xmlComplete = LooksLikeCompleteXml(headLower, null);
             bool xmlWellFormed = xmlComplete && TryXmlWellFormed(headStr, out _);
             addCandidate(ext, "application/xml", "Medium", "text:xml", ext == "xml" ? null : $"xml:decl-{ext}", xmlWellFormed ? xmlWellFormedBoost : 0, null);
         }
-        if (head.IndexOf("<!DOCTYPE html"u8) >= 0 || head.IndexOf("<html"u8) >= 0)
-            addCandidate("html", "text/html", "Medium", "text:html", null, 0, htmlHasScript);
+        if (LooksLikeHtmlDocument(headLower, rootLower, out var htmlDetails) &&
+            !(hasXmlDeclaration && htmlDetails == HtmlAmbiguousRawTextEvidence))
+            addCandidate("html", "text/html", "Medium", "text:html", htmlDetails, 0, htmlHasScript);
     }
 }

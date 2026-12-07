@@ -184,7 +184,8 @@ internal static partial class Signatures
                 {
                     // Avoid trivial JSON with many base64-like tokens by requiring some '=' padding or long continuous chunk
                     bool acceptRaw = eq > 0 || urlSafe > 0 || (maxContig >= 256 && (allowed >= (int)(total * 0.98)));
-                    if (acceptRaw)
+                    bool completeProbe = ctx.CompleteHead && limit == head.Length;
+                    if (acceptRaw && LooksLikeStandaloneBase64(head.Slice(0, limit), completeProbe, allowSeparatedGroups: ctx.Decl == "b64"))
                     {
                         string variant = urlSafe > 0 ? "urlsafe" : (eq > 0 ? "padded" : "raw");
                         result = new ContentTypeDetectionResult { Extension = "b64", MimeType = "application/base64", Confidence = "Low", Reason = "text:base64", ReasonDetails = variant };
@@ -195,37 +196,64 @@ internal static partial class Signatures
         }
 
         // Large hex dump (continuous hex digits possibly with spaces/newlines)
+        int hexProbeLength = Math.Max(0, Math.Min(head.Length, OperationSettings.EncodedBase64ProbeChars));
+        if (!scriptCues && !looksLogLike && LooksLikeStandaloneHex(head.Slice(0, hexProbeLength)))
         {
-            if (!scriptCues)
-            {
-                if (looksLogLike) { }
-                else
-                {
-                int hex = 0, other = 0, contigHex = 0, maxContigHex = 0;
-                int limit = Math.Min(head.Length, OperationSettings.EncodedBase64ProbeChars);
-                for (int i = 0; i < limit; i++)
-                {
-                    byte c = head[i];
-                    bool ws = c == (byte)'\r' || c == (byte)'\n' || c == (byte)'\t' || c == (byte)' ';
-                    bool hx = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
-                    if (!ws)
-                    {
-                        if (hx) { hex++; contigHex++; }
-                        else { other++; if (contigHex > maxContigHex) maxContigHex = contigHex; contigHex = 0; }
-                    }
-                }
-                if (contigHex > maxContigHex) maxContigHex = contigHex;
-                if (hex >= OperationSettings.EncodedHexMinChars && maxContigHex >= OperationSettings.EncodedHexMinChars && hex > other * 4)
-                {
-                    result = new ContentTypeDetectionResult { Extension = "hex", MimeType = "text/plain", Confidence = "Low", Reason = "text:hex" };
-                    return true;
-                }
-                }
-            }
+            result = new ContentTypeDetectionResult { Extension = "hex", MimeType = "text/plain", Confidence = "Low", Reason = "text:hex" };
+            return true;
         }
 
         return false;
 
-        static bool IsHex(char c) => (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+    }
+
+    private static bool IsHex(char c) => c is >= '0' and <= '9' or >= 'A' and <= 'F' or >= 'a' and <= 'f';
+
+    private static bool LooksLikeStandaloneHex(ReadOnlySpan<byte> sample)
+    {
+        int hex = 0;
+        foreach (byte value in sample)
+        {
+            if (value is (byte)'\r' or (byte)'\n' or (byte)'\t' or (byte)' ') continue;
+            if (!IsHex((char)value)) return false;
+            hex++;
+        }
+        return hex > 0 && hex >= OperationSettings.EncodedHexMinChars;
+    }
+
+    private static bool LooksLikeStandaloneBase64(ReadOnlySpan<byte> sample, bool completeProbe, bool allowSeparatedGroups)
+    {
+        int dataCharacters = 0;
+        int padding = 0;
+        bool lineHasData = false;
+        bool trailingSpace = false;
+        foreach (byte value in sample)
+        {
+            if (value is (byte)'\n' or (byte)'\r')
+            {
+                lineHasData = trailingSpace = false;
+                continue;
+            }
+            if (value is (byte)' ' or (byte)'\t')
+            {
+                trailingSpace |= lineHasData;
+                continue;
+            }
+            if (trailingSpace && !allowSeparatedGroups) return false;
+
+            lineHasData = true;
+            if (value == (byte)'=')
+            {
+                if (++padding > 2) return false;
+                continue;
+            }
+            if (padding != 0 || value is not (>= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z' or
+                >= (byte)'0' and <= (byte)'9' or (byte)'+' or (byte)'/' or (byte)'-' or (byte)'_')) return false;
+            dataCharacters++;
+        }
+
+        int finalGroup = dataCharacters & 3;
+        return padding == 0 ? !completeProbe || finalGroup != 1 :
+            finalGroup == 4 - padding || (!completeProbe && finalGroup == 2 && padding == 1);
     }
 }

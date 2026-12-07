@@ -3,6 +3,24 @@ using Xunit;
 namespace FileInspectorX.Tests;
 
 public class EncodedPayloadTests {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Base64ProbeCanEndBetweenFinalPaddingCharacters(bool sparseNull)
+    {
+        string encoded = Convert.ToBase64String(new byte[3070]);
+        encoded = sparseNull ? encoded.Insert(2, "\0") : encoded.Insert(4094, "\n");
+        var options = new FileInspector.DetectionOptions {
+            Settings = InspectionSettings.CaptureDefaults() with {
+                HeaderReadBytes = sparseNull ? 8192 : 4096, DetectionReadBudgetBytes = 4096
+            }
+        };
+
+        var result = FileInspector.Detect(System.Text.Encoding.ASCII.GetBytes(encoded), options);
+
+        Assert.Equal("b64", result?.Extension);
+    }
+
     [Fact]
     public void Base64_Encoded_Exe_Inner_Detected()
     {

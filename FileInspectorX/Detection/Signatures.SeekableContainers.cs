@@ -299,7 +299,8 @@ internal static partial class Signatures
         return dictionarySize == highestBit || dictionarySize - highestBit == highestBit / 2;
     }
 
-    private static bool TryValidateCompleteTarArchive(ReadOnlySpan<byte> archive, string? requiredMember, out bool complete)
+    private static bool TryValidateCompleteTarArchive(ReadOnlySpan<byte> archive, string? requiredMember, out bool complete,
+        bool allowV7 = false)
     {
         complete = false;
         if (archive.Length < 1536 || (archive.Length & 511) != 0) return false;
@@ -312,11 +313,12 @@ internal static partial class Signatures
             if (remainingBudget < 512) return sawHeader && sawRequiredMember;
             remainingBudget -= 512;
             var header = archive.Slice((int)cursor, 512);
-            if (!TryReadTarHeader(header, out ulong dataLength, out ulong paddedDataLength, out bool zeroBlock)) return false;
+            if (!TryReadTarHeader(header, out ulong dataLength, out ulong paddedDataLength, out bool zeroBlock, allowV7)) return false;
             if (zeroBlock)
             {
-                if (!sawHeader || !sawRequiredMember || cursor > archive.Length - 1024 || remainingBudget < 512 ||
-                    !IsAllZero(archive.Slice((int)cursor, 1024))) return false;
+                if (!sawHeader || !sawRequiredMember || cursor > archive.Length - 1024) return false;
+                if (remainingBudget < 512) return allowV7;
+                if (!IsAllZero(archive.Slice((int)cursor + 512, 512))) return false;
                 remainingBudget -= 512;
                 int tailLength = archive.Length - (int)cursor - 1024;
                 int inspectedTail = Math.Min(tailLength, remainingBudget);
@@ -341,7 +343,7 @@ internal static partial class Signatures
     }
 
     private static bool TryValidateCompleteTarArchive(Stream stream, long offset, long length,
-        string? requiredMember, out bool complete)
+        string? requiredMember, out bool complete, bool allowV7 = false)
     {
         complete = false;
         if (offset < 0 || length < 1536 || (length & 511) != 0 || offset > stream.Length - length) return false;
@@ -355,12 +357,12 @@ internal static partial class Signatures
             remainingBudget -= 512;
             if (!TryReadAt(stream, offset + cursor, 512, out var headerBytes)) return false;
             var header = new ReadOnlySpan<byte>(headerBytes);
-            if (!TryReadTarHeader(header, out ulong dataLength, out ulong paddedDataLength, out bool zeroBlock)) return false;
+            if (!TryReadTarHeader(header, out ulong dataLength, out ulong paddedDataLength, out bool zeroBlock, allowV7)) return false;
             if (zeroBlock)
             {
-                if (!sawHeader || !sawRequiredMember || cursor > length - 1024 ||
-                    remainingBudget < 512 ||
-                    !TryReadAt(stream, offset + cursor + 512, 512, out var secondZero) ||
+                if (!sawHeader || !sawRequiredMember || cursor > length - 1024) return false;
+                if (remainingBudget < 512) return allowV7;
+                if (!TryReadAt(stream, offset + cursor + 512, 512, out var secondZero) ||
                     !IsAllZero(new ReadOnlySpan<byte>(secondZero))) return false;
                 remainingBudget -= 512;
                 if (!TryValidateZeroRange(stream, offset + cursor + 1024, length - cursor - 1024,
@@ -416,13 +418,14 @@ internal static partial class Signatures
     }
 
     private static bool TryReadTarHeader(ReadOnlySpan<byte> header, out ulong dataLength,
-        out ulong paddedDataLength, out bool zeroBlock)
+        out ulong paddedDataLength, out bool zeroBlock, bool allowV7)
     {
         dataLength = 0;
         paddedDataLength = 0;
         zeroBlock = IsAllZero(header);
         if (zeroBlock) return true;
-        if (header.Length != 512 || !header.Slice(257, 5).SequenceEqual("ustar"u8) ||
+        if (header.Length != 512 || (!header.Slice(257, 5).SequenceEqual("ustar"u8) &&
+            (!allowV7 || !LooksLikeV7TarHeader(header))) ||
             !TryReadTarOctal(header.Slice(124, 12), out dataLength) ||
             !TryReadTarOctal(header.Slice(148, 8), out ulong storedChecksum)) return false;
         ulong checksum = 0;
@@ -432,6 +435,11 @@ internal static partial class Signatures
         paddedDataLength = (dataLength + 511) & ~511UL;
         return true;
     }
+
+    private static bool LooksLikeV7TarHeader(ReadOnlySpan<byte> header)
+        => header.Length >= 512 && header[0] != 0 && IsAllZero(header.Slice(257, 255)) &&
+           TryReadTarOctal(header.Slice(100, 8), out _) && TryReadTarOctal(header.Slice(108, 8), out _) &&
+           TryReadTarOctal(header.Slice(116, 8), out _) && TryReadTarOctal(header.Slice(136, 12), out _);
 
     private static bool TryReadTarOctal(ReadOnlySpan<byte> field, out ulong value)
     {

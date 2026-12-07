@@ -255,7 +255,7 @@ public static partial class FileInspector
         if (Signatures.TryMatchExtendedHeaderFormats(src, completeLength, out var extendedBinary)) return Finish(Enrich(extendedBinary, src, stream, options));
 
         // TAR, RIFF, EVTX, ESE/Registry, SQLite quick checks first
-        if (Signatures.TryMatchTar(src, out var tar)) return Finish(Enrich(tar, src, stream, options));
+        if (Signatures.TryMatchTar(src, out var tar, stream, completeLength)) return Finish(Enrich(tar, src, stream, options));
         if (Signatures.TryMatchRiff(src, out var riff)) return Finish(Enrich(riff, src, stream, options));
         if ((stream.CanSeek ? Signatures.TryMatchEvtx(stream, out var evtx) : Signatures.TryMatchEvtx(src, completeLength, out evtx)))
             return Finish(Enrich(evtx, src, stream, options));
@@ -315,7 +315,7 @@ public static partial class FileInspector
             }
         }
 
-        if (Signatures.TryMatchText(src, out var text, declaredExtension)) {
+        if (Signatures.TryMatchText(src, out var text, declaredExtension, completeInput: completeLength == src.Length)) {
             var enriched = Enrich(text, src, stream, options);
             var deterministic = ApplyDeclaredBias(enriched, declaredExtension);
             using var completeTextSample = nonSeekableEof ? new MemoryReadStream(srcMemory) : null;

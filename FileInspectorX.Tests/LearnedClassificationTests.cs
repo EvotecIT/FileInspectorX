@@ -6,6 +6,27 @@ namespace FileInspectorX.Tests;
 
 public sealed class LearnedClassificationTests
 {
+    [Theory]
+    [InlineData("inventory --format xml\n<?xml version='1.0'?>\n<inventory><shelf>2</shelf></inventory>\n", "xml", "xml", "text/xml")]
+    [InlineData("lobby=1|2\nwarehouse=3|4\nworkshop=5|6\n", "vba", "vbs", "text/vbscript")]
+    [InlineData("lobby=1|2\nwarehouse=3|4\n<?xml version='1.0'?>\n<inventory/>\n", "vba", "vbs", "text/vbscript")]
+    public void Detect_AssistKeepsTextWithEvidenceAgainstTheLearnedFormat(string text, string label, string extension, string mime)
+    {
+        var prediction = CreatePrediction(label, extension);
+        prediction.MimeType = mime;
+        var result = FileInspector.Detect(
+            Encoding.UTF8.GetBytes(text),
+            new FileInspector.DetectionOptions
+            {
+                LearnedClassifier = new StubClassifier(prediction),
+                LearnedClassificationMode = LearnedClassificationMode.Assist
+            });
+
+        Assert.Equal("txt", result?.Extension);
+        Assert.Equal(LearnedClassificationDisposition.Conflict, result?.LearnedClassification?.Disposition);
+        Assert.Contains(result!.Candidates!, candidate => candidate.Extension == extension);
+    }
+
     [Fact]
     public void Detect_RejectsUndefinedLearnedClassificationMode()
     {

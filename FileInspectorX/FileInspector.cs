@@ -215,7 +215,10 @@ public static partial class FileInspector {
             if (decl.Equals(det, StringComparison.OrdinalIgnoreCase)) familyMatch = true;
         }
 
-        var mismatch = !(Equivalent(decl, det) || familyMatch);
+        bool rdfXmlMatch = decl.Equals("rdf", StringComparison.OrdinalIgnoreCase) &&
+                           det.Equals("xml", StringComparison.OrdinalIgnoreCase) &&
+                           string.Equals(detected.MimeType, Signatures.RdfXmlMime, StringComparison.OrdinalIgnoreCase);
+        var mismatch = !(Equivalent(decl, det) || familyMatch || rdfXmlMatch);
         var reason = mismatch ? $"decl:{decl} vs det:{detLabel}" : "match";
         return (mismatch, reason);
     }

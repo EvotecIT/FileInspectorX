@@ -504,8 +504,15 @@ internal static partial class Signatures
     internal static bool TryMatchPdf(ReadOnlySpan<byte> src, out ContentTypeDetectionResult? result)
     {
         result = null;
-        if (src.Length < 8 || !src.Slice(0, 5).SequenceEqual("%PDF-"u8)) return false;
-        if (src[5] is < (byte)'1' or > (byte)'2' || src[6] != (byte)'.' || src[7] is < (byte)'0' or > (byte)'9') return false;
+        int start = 0;
+        int prefixLimit = Math.Min(32, src.Length);
+        while (start < prefixLimit && src[start] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') start++;
+        var header = src.Slice(start);
+        if (header.Length < 8 || !header.Slice(0, 5).SequenceEqual("%PDF-"u8)) return false;
+        if (header[5] is < (byte)'1' or > (byte)'2' || header[6] != (byte)'.' || header[7] is < (byte)'0' or > (byte)'9') return false;
+        // The apparent PDF header can be a TAR member name. Let the archive
+        // detector check the complete container when the first header is valid.
+        if (src.Length >= 512 && TryReadTarHeader(src.Slice(0, 512), out _, out _, out _, allowV7: true)) return false;
         result = BinaryResult("pdf", "application/pdf", "pdf:header");
         result.Confidence = "Medium";
         result.Reason += ";body-not-validated";

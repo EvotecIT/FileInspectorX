@@ -10,6 +10,54 @@ public sealed class FileAcceptancePolicyTests
         new FileInspector.DetectionOptions { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false }, name);
 
     [Fact]
+    public void RecognizedMailboxRequiresAttachmentInspectionCoverage()
+    {
+        const string fileName = "inventory.mbox";
+        var analysis = Inspect("From report@example.invalid Wed Jun 11 08:09:10 2031\n" +
+                               "From: report@example.invalid\nTo: inventory@example.invalid\n" +
+                               "Date: Wed, 11 Jun 2031 08:09:10 +0000\nSubject: Monthly inventory\n\nReport complete.\n", fileName);
+
+        Assert.Equal("mbox", analysis.Detection?.Extension);
+        var result = FileInspector.EvaluateAcceptance(analysis, fileName);
+        Assert.Equal(FileAcceptanceDecision.Incomplete, result.Decision);
+        Assert.Contains("file-policy:document-coverage-unavailable", result.Reasons);
+    }
+
+    [Fact]
+    public void RdfXmlRootWithoutStructuralValidationCannotPassAcceptance()
+    {
+        const string fileName = "inventory.rdf";
+        var xml = Encoding.UTF8.GetBytes("<g:RDF xmlns:g='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><inventory></g:RDF>");
+        var options = new FileInspector.DetectionOptions {
+            Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = 0 }
+        };
+
+        var analysis = FileInspector.Inspect(xml, options, fileName);
+        var result = FileInspector.EvaluateAcceptance(analysis, fileName);
+
+        Assert.Equal("application/rdf+xml", analysis.Detection?.MimeType);
+        Assert.Equal(StructuredValidationOutcome.Skipped, analysis.Detection?.StructuredValidation);
+        Assert.NotEqual(FileAcceptanceDecision.Accepted, result.Decision);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void RdfXmlValidationReadsOriginalBytes(bool invalidUtf8, bool utf16)
+    {
+        const string name = "inventory.rdf";
+        const string xml = "<g:RDF xmlns:g='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><inventory>X</inventory></g:RDF>";
+        byte[] bytes = utf16 ? Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(xml)).ToArray() : Encoding.UTF8.GetBytes(xml);
+        if (invalidUtf8) bytes[xml.IndexOf('X')] = 0xff;
+
+        var result = FileInspector.Inspect(bytes, new FileInspector.DetectionOptions(), name);
+
+        Assert.Equal("application/rdf+xml", result.Detection?.MimeType);
+        Assert.Equal(invalidUtf8 ? StructuredValidationOutcome.Failed : StructuredValidationOutcome.Passed, result.Detection?.StructuredValidation);
+    }
+
+    [Fact]
     public void RecognizedCompleteTextIsAcceptedUnderTheSelectedPolicy()
     {
         var analysis = Inspect("A normal message for the recipient.\n", "message.txt");

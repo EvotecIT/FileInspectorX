@@ -79,7 +79,7 @@ public static partial class FileInspector
         if (!options.RejectActiveDocuments && !options.RejectEmbeddedPayloads && !options.RejectEncryptedContent) return false;
         // These recognized carriers have no complete active/embedded-content policy pass in the core.
         // Their native engines remain optional; recognition alone cannot establish content acceptance.
-        bool Unsupported(string? extension) => extension is "doc" or "xls" or "ppt" or "rtf" or "eml" or "msg" or
+        bool Unsupported(string? extension) => extension is "doc" or "xls" or "ppt" or "rtf" or "eml" or "mbox" or "msg" or
             "odt" or "ods" or "odp" or "odg" or "odf" or "ott" or "ots" or "otp" or "epub" or "xps" or "oxps";
         var mime = analysis.Detection?.MimeType ?? string.Empty;
         return Unsupported(analysis.Detection?.Extension) || Unsupported(analysis.GuessedExtension) || Unsupported(analysis.ContainerSubtype) ||

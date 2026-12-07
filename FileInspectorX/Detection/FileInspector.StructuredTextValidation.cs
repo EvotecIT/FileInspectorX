@@ -104,8 +104,14 @@ public static partial class FileInspector
 
     private static void TryValidateStructuredTextWithBudget(Stream? stream, ContentTypeDetectionResult? det, bool skipAdmxAdml, string? declaredExtension = null)
     {
-        if (stream == null || det == null) return;
-        if (!stream.CanSeek) return;
+        if (det == null) return;
+        bool rdfXml = string.Equals(det.MimeType, Signatures.RdfXmlMime, StringComparison.Ordinal);
+        if (stream?.CanSeek != true)
+        {
+            if (rdfXml && det.StructuredValidation == StructuredValidationOutcome.NotAttempted)
+                MarkStructuredValidationSkipped(det, "xml:validation-incomplete");
+            return;
+        }
 
         var ext = (det.Extension ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
         if (string.IsNullOrEmpty(ext)) return;
@@ -113,7 +119,11 @@ public static partial class FileInspector
         // Format-specific matches stay in charge of their own content.
         string? declared = declaredExtension?.Trim().TrimStart('.').ToLowerInvariant();
         bool canRefine = !det.IsDangerous && ext is ("txt" or "qp" or "hex" or "b64");
-        bool tryXmlWithoutDeclaration = canRefine && declared == "xml";
+        // A bare head with evidence found only through HTML raw-text rules can
+        // also be XML. Preserve explicit HTML intent and require full XML proof.
+        bool tryAmbiguousHtmlAsXml = ext == "html" && det.ReasonDetails == Signatures.HtmlAmbiguousRawTextEvidence &&
+            declared is not ("html" or "htm" or "xhtml");
+        bool tryXmlWithoutDeclaration = tryAmbiguousHtmlAsXml || (canRefine && declared == "xml");
         (string Name, string NamespaceUri)? policyRoot = declared switch
         {
             "cmtx" => ("policyComments", "http://www.microsoft.com/GroupPolicy/CommentDefinitions"),
@@ -129,7 +139,7 @@ public static partial class FileInspector
         bool jsonLines = ext == "ndjson" || tryDeclaredLines;
         bool knownJson = ext is "json" or "ndjson";
         bool validateJson = knownJson || tryDeclaredJson || jsonLines;
-        string? knownFormat = knownJson ? "json" : tryXmlSubtype && ext == "xml" ? "xml" : null;
+        string? knownFormat = knownJson ? "json" : (tryXmlSubtype || rdfXml) && ext == "xml" ? "xml" : null;
         if (!tryDeclaredLines && !tryXmlSubtype && ext is ("xml" or "json" or "ndjson") &&
             det.StructuredValidation == StructuredValidationOutcome.Passed)
             return;
@@ -184,7 +194,7 @@ public static partial class FileInspector
         }
 
         bool complete = len > 0 && n >= len;
-        if ((validateJson || tryXmlSubtype) && !complete)
+        if ((validateJson || tryXmlSubtype || rdfXml) && !complete)
         {
             if (knownFormat != null)
                 MarkStructuredValidationSkipped(det, knownFormat + (budgetLimited ? ":validation-size-limit" : ":validation-incomplete"));
@@ -192,13 +202,30 @@ public static partial class FileInspector
         }
         if (n <= 0) return;
 
+        if (rdfXml)
+        {
+            using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
+            var validation = ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n,
+                out var issue, requiredRoot: ("RDF", Signatures.RdfXmlNamespace));
+            RecordXmlValidation(det, validation, issue, budgetLimited: false);
+            return;
+        }
+
         if (tryXmlWithoutDeclaration || tryXmlSubtype)
         {
             if (!complete) return;
             using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
             if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true, requiredRoot: policyRoot, requireConnectSchema: tryConnectSchema) == StructuredValidationOutcome.Passed)
             {
-                ApplyValidatedTextType(det, declared!);
+                if (tryAmbiguousHtmlAsXml)
+                {
+                    // This HTML evidence came only from treating XML character
+                    // data as tags. Keep other independently detected candidates.
+                    det.Candidates = det.Candidates?.Where(candidate => candidate.Extension != "html").ToArray();
+                    det.Alternatives = det.Alternatives?.Where(candidate => candidate.Extension != "html").ToArray();
+                    det.IsDangerous = DangerousExtensions.IsDangerous("xml");
+                }
+                ApplyValidatedTextType(det, tryXmlSubtype ? declared! : "xml");
             }
             else if (ext == "xml")
             {
