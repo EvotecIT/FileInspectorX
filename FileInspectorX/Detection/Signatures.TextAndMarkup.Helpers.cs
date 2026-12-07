@@ -29,7 +29,78 @@ internal static partial class Signatures
     }
 
     private static int Count(ReadOnlySpan<byte> l, byte ch) { int c = 0; for (int i = 0; i < l.Length; i++) if (l[i] == ch) c++; return c; }
+    private static (string? Csv, string? Tsv) GetDelimitedEvidence(ReadOnlySpan<byte> head)
+    {
+        var comma = InspectDelimiter(head, (byte)',');
+        var semicolon = InspectDelimiter(head, (byte)';');
+        var pipe = InspectDelimiter(head, (byte)'|');
+        var tab = InspectDelimiter(head, (byte)'\t');
+        string? csv = comma.Repeated || semicolon.Repeated || pipe.Repeated ? "csv:delimiter-repeat-2lines" :
+            comma.Single || semicolon.Single ? "csv:single-line" : null;
+        string? tsv = tab.Repeated ? "tsv:tabs-2lines" : tab.Single ? "tsv:single-line" : null;
+        // A delimiter inside a field quoted under the other delimiter can look repeated.
+        // Prefer the evidence that explains the quotes as well as the separators.
+        bool quotedCsv = comma.Quoted || semicolon.Quoted || pipe.Repeated && pipe.Quoted;
+        if (!quotedCsv && (tab.Quoted || tab.Repeated)) csv = null;
+        if (quotedCsv && !tab.Quoted) tsv = null;
+        return (csv, tsv);
+    }
+
+    private static (bool Repeated, bool Single, bool Quoted) InspectDelimiter(ReadOnlySpan<byte> head, byte delimiter)
+    {
+        var first = TakeDelimitedRecord(head, delimiter, out var rest, out int firstCount, out bool firstQuoted);
+        var second = TakeDelimitedRecord(rest, delimiter, out _, out int secondCount, out bool secondQuoted);
+        bool repeated = firstCount >= 1 && secondCount >= 1 && Math.Abs(firstCount - secondCount) <= 2;
+        bool single = second.IsEmpty && firstCount >= 2 && LooksLikeSingleLineDelimitedRecord(first, delimiter);
+        return (repeated, single, (repeated || single) && (firstQuoted || secondQuoted));
+    }
+
+    private static ReadOnlySpan<byte> TakeDelimitedRecord(ReadOnlySpan<byte> sample, byte delimiter, out ReadOnlySpan<byte> rest, out int count, out bool hasQuotedFields)
+    {
+        count = 0;
+        hasQuotedFields = false;
+        bool quoted = false;
+        bool atFieldStart = true;
+        for (int i = 0; i < sample.Length; i++)
+        {
+            byte value = sample[i];
+            if (quoted)
+            {
+                if (value == (byte)'"')
+                {
+                    if (i + 1 < sample.Length && sample[i + 1] == (byte)'"') i++;
+                    else
+                    {
+                        quoted = false;
+                        hasQuotedFields |= i + 1 == sample.Length || sample[i + 1] == delimiter ||
+                                           sample[i + 1] is ((byte)'\r' or (byte)'\n');
+                    }
+                }
+                continue;
+            }
+            if (value == (byte)'\n')
+            {
+                rest = sample.Slice(i + 1);
+                return sample.Slice(0, i);
+            }
+            if (value == delimiter)
+            {
+                count++;
+                atFieldStart = true;
+            }
+            else if (value != (byte)' ')
+            {
+                quoted = atFieldStart && value == (byte)'"';
+                atFieldStart = false;
+            }
+        }
+        rest = default;
+        return sample;
+    }
     private static bool IsDigit(byte b) => b >= (byte)'0' && b <= (byte)'9';
+    private static bool HasXmlDeclaration(ReadOnlySpan<byte> head) =>
+        head.Length > 5 && head.Slice(0, 5).SequenceEqual("<?xml"u8) &&
+        head[5] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n';
     private static ReadOnlySpan<byte> TrimBytes(ReadOnlySpan<byte> s)
     {
         int a = 0; int b = s.Length - 1;
@@ -348,6 +419,10 @@ internal static partial class Signatures
         }
     }
 
+    private static bool LooksLikeDeclaredMarkdownList(bool declaredMarkdown, int yamlKeys, string lowerText) =>
+        declaredMarkdown && yamlKeys == 0 &&
+        (lowerText.StartsWith("# ", StringComparison.Ordinal) || lowerText.Contains("\n# "));
+
     private static bool LooksYamlListItem(ReadOnlySpan<byte> l)
     {
         if (l.Length < 2) return false;
@@ -364,13 +439,18 @@ internal static partial class Signatures
         // Ignore common log tokens
         if (StartsWithToken(l, "[INFO]") || StartsWithToken(l, "[WARN]") || StartsWithToken(l, "[ERROR]") || StartsWithToken(l, "[DEBUG]")) return false;
         if (StartsWithToken(l, "INFO:") || StartsWithToken(l, "WARN:") || StartsWithToken(l, "ERROR:") || StartsWithToken(l, "DEBUG:")) return false;
-        int cpos = l.IndexOf((byte)':'); if (cpos <= 0 || cpos > Math.Min(80, l.Length - 1)) return false;
-        // Do not treat "C:\path\to\file: ..." style lines as YAML keys.
-        if (cpos == 1 && char.IsLetter((char)l[0]) && cpos + 1 < l.Length && (l[cpos + 1] == (byte)'\\' || l[cpos + 1] == (byte)'/')) return false;
+        // A block mapping separator must end the line or be followed by whitespace.
+        // Ratios, timestamps, URLs, and drive paths can contain colons within a plain scalar.
+        int cpos = 0;
+        while (cpos < Math.Min(l.Length, 81) &&
+               (l[cpos] != (byte)':' || (cpos + 1 < l.Length && l[cpos + 1] is not ((byte)' ' or (byte)'\t'))))
+            cpos++;
+        if (cpos == 0 || cpos == l.Length || cpos > 80) return false;
+        // A later colon with whitespace can still follow a path or URI.
+        var key = l.Slice(0, cpos);
+        if (key.IndexOf(":/"u8) >= 0 || key.IndexOf(":\\"u8) >= 0) return false;
         // If there is any quote before ':', do not treat as YAML key (likely part of a quoted string)
         for (int i = 0; i < cpos; i++) { if (l[i] == (byte)'"' || l[i] == (byte)'\'') return false; }
-        // Ignore URI-like key:/value
-        if (cpos + 1 < l.Length && l[cpos + 1] == (byte)'/') return false;
         int p = 0; while (p < l.Length && (l[p] == (byte)' ' || l[p] == (byte)'\t' || l[p] == (byte)'-')) p++;
         if (p >= l.Length || p >= cpos) return false;
         // Require key segment without whitespace to reduce false positives like "Data being exported:"

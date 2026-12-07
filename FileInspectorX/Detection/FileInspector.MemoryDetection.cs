@@ -120,7 +120,7 @@ public static partial class FileInspector
         if (Signatures.TryMatchText(data, out var text, declaredExtension))
         {
             var biased = ApplyDeclaredBias(text, declaredExtension);
-            return Finish(Enrich(RefineMemoryDetection(data, dataMemory, biased), data, null, options));
+            return Finish(Enrich(RefineMemoryDetection(data, dataMemory, biased, declaredExtension), data, null, options));
         }
         return Finish(Enrich(null, data, null, options));
     }

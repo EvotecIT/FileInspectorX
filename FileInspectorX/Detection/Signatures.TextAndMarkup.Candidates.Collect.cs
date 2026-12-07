@@ -151,7 +151,11 @@ internal static partial class Signatures
 
         bool syslog1 = LooksLikeSyslogLine(line1);
         bool syslog2 = LooksLikeSyslogLine(line2);
+        bool setupApiLog = LogHeuristics.LooksLikeSetupApiDeviceLog(headLower);
+        bool adConnectUpgradeLog = LogHeuristics.LooksLikeAdConnectUpgradeLog(headLower);
         bool logCuesLocal =
+            setupApiLog ||
+            adConnectUpgradeLog ||
             LooksLikeTimestamp(line1) ||
             LooksLikeTimestamp(line2) ||
             StartsWithLevelToken(line1) ||
@@ -168,6 +172,8 @@ internal static partial class Signatures
         bool iniStrong = false;
         if (!scriptCues)
         {
+            if (setupApiLog) AddCandidate("log", "text/plain", "Medium", "text:log-setupapi", "log:setupapi");
+            if (adConnectUpgradeLog) AddCandidate("log", "text/plain", "Medium", "text:log-adconnect-upgrade", "log:adconnect-upgrade");
             if (declaredLog && LogHeuristics.LooksLikePathErrorLog(headLower))
                 AddCandidate("log", "text/plain", "Low", "text:log-path-errors", "log:path-errors", scoreAdjust: logPenalty);
             if (LogHeuristics.LooksLikeDnsLog(headLower)) AddCandidate("log", "text/plain", "Medium", "text:log-dns", "log:dns", scoreAdjust: logPenalty);
@@ -233,7 +239,7 @@ internal static partial class Signatures
                 if (yamlFrontHasStructure && (!scriptCues || yamlStrong) && !headerStyleBlock)
                     AddCandidate("yml", "application/x-yaml", "Low", "text:yaml", "yaml:front-matter", scoreAdjust: yamlPenalty);
             }
-            else if (yamlKeys >= 2 || yamlLists >= 2)
+            else if ((yamlKeys >= 2 || yamlLists >= 2) && !LooksLikeDeclaredMarkdownList(declaredMd, yamlKeys, headLower))
             {
                 if ((!scriptCues || yamlStrong) && !headerStyleBlock)
                 {
@@ -310,22 +316,9 @@ internal static partial class Signatures
 
         if (!logCuesLocal && !scriptCues)
         {
-            int commas1 = Count(line1, (byte)','); int commas2 = Count(line2, (byte)',');
-            int semis1 = Count(line1, (byte)';'); int semis2 = Count(line2, (byte)';');
-            int pipes1 = Count(line1, (byte)'|'); int pipes2 = Count(line2, (byte)'|');
-            int tabs1 = Count(line1, (byte)'\t'); int tabs2 = Count(line2, (byte)'\t');
-            if ((commas1 >= 1 && commas2 >= 1 && Math.Abs(commas1 - commas2) <= 2) ||
-                (semis1 >= 1 && semis2 >= 1 && Math.Abs(semis1 - semis2) <= 2) ||
-                (pipes1 >= 1 && pipes2 >= 1 && Math.Abs(pipes1 - pipes2) <= 2))
-                AddCandidate("csv", "text/csv", "Low", "text:csv", "csv:delimiter-repeat-2lines");
-            if (tabs1 >= 1 && tabs2 >= 1 && Math.Abs(tabs1 - tabs2) <= 2)
-                AddCandidate("tsv", "text/tab-separated-values", "Low", "text:tsv", "tsv:tabs-2lines");
-            if (line2.Length == 0)
-            {
-                if (commas1 >= 2 && LooksLikeSingleLineDelimitedRecord(line1, (byte)',')) AddCandidate("csv", "text/csv", "Low", "text:csv", "csv:single-line");
-                if (semis1 >= 2 && LooksLikeSingleLineDelimitedRecord(line1, (byte)';')) AddCandidate("csv", "text/csv", "Low", "text:csv", "csv:single-line");
-                if (tabs1 >= 2 && LooksLikeSingleLineDelimitedRecord(line1, (byte)'\t')) AddCandidate("tsv", "text/tab-separated-values", "Low", "text:tsv", "tsv:single-line");
-            }
+            var (csv, tsv) = GetDelimitedEvidence(head);
+            if (csv != null) AddCandidate("csv", "text/csv", "Low", "text:csv", csv);
+            if (tsv != null) AddCandidate("tsv", "text/tab-separated-values", "Low", "text:tsv", tsv);
         }
 
         {

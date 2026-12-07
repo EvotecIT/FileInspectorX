@@ -156,7 +156,7 @@ internal static partial class Signatures
                     return true;
                 }
             }
-            if (head.Length >= 5 && head.Slice(0, 5).SequenceEqual("<?xml"u8))
+            if (HasXmlDeclaration(head))
             {
                 var ext = declaredAdmx ? "admx" : (declaredAdml ? "adml" : "xml");
                 result = new ContentTypeDetectionResult { Extension = ext, MimeType = "application/xml", Confidence = "Medium", Reason = "text:xml", ReasonDetails = ext == "xml" ? null : $"xml:decl-{ext}" };
@@ -208,12 +208,20 @@ internal static partial class Signatures
                     return true;
                 }
             }
-            else if ((yamlKeys >= 2 || yamlLists >= 2) && allowYaml && !winLogLike && !headerStyleBlock)
+            else if ((yamlKeys >= 2 || yamlLists >= 2) && allowYaml && !winLogLike && !headerStyleBlock &&
+                !LooksLikeDeclaredMarkdownList(declaredMd, yamlKeys, headLower))
             {
                 var details = yamlKeys >= 1 ? $"yaml:key-lines={yamlKeys}" : $"yaml:list-lines={yamlLists}";
                 result = new ContentTypeDetectionResult { Extension = "yml", MimeType = "application/x-yaml", Confidence = "Low", Reason = "text:yaml-keys", ReasonDetails = details };
                 return true;
             }
+        }
+
+        // SetupAPI begins with a bracketed header and assignments resembling a configuration file.
+        if (!ctx.ScriptCues && LogHeuristics.LooksLikeSetupApiDeviceLog(headLower))
+        {
+            result = new ContentTypeDetectionResult { Extension = "log", MimeType = "text/plain", Confidence = "Medium", Reason = "text:log-setupapi", ReasonDetails = "log:setupapi" };
+            return true;
         }
 
         // TOML heuristic (tables + key=value). Guarded to avoid misclassifying INI/INF (common in Windows/GPO).

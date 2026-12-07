@@ -167,6 +167,8 @@ internal static partial class Signatures
             return structuredReason.StartsWith("text:json", StringComparison.OrdinalIgnoreCase) ||
                    structuredReason.StartsWith("text:ndjson", StringComparison.OrdinalIgnoreCase) ||
                    structuredReason.StartsWith("text:xml", StringComparison.OrdinalIgnoreCase) ||
+                   structuredReason.StartsWith("text:log-windows-", StringComparison.OrdinalIgnoreCase) ||
+                   structuredReason.Equals("text:inf-gpo-security", StringComparison.OrdinalIgnoreCase) ||
                    structuredReason.StartsWith("text:yaml", StringComparison.OrdinalIgnoreCase);
         }
     }

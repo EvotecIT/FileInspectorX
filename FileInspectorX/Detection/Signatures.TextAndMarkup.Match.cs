@@ -87,7 +87,20 @@ internal static partial class Signatures
             if (!TryPrepareTextContext(src, declaredExtension, ref transcodeBytes, ref transcodeChars, out var ctx))
                 return false;
 
+            // Short JSON scalars can fall below the ordinary plain-text signature's minimum length.
+            if (ctx.Head.Length is > 0 and < 4 && ctx.Decl is ("json" or "jsonl" or "ndjson") &&
+                (IsDigit(ctx.Head[0]) || ctx.Head[0] is ((byte)'-' or (byte)'"')) &&
+                JsonStructureValidator.TryValidate(ctx.HeadStr, ctx.Head.Length, out _, allowScalar: true))
+            {
+                string mime = ctx.TextCharset == null ? "text/plain" : "text/plain; charset=" + ctx.TextCharset;
+                result = new ContentTypeDetectionResult { Extension = "txt", MimeType = mime, Confidence = "Low", Reason = "text:plain" };
+                return FinalizeResult(ref result, in ctx);
+            }
+
             if (TryDetectRtf(in ctx, out result))
+                return FinalizeResult(ref result, in ctx);
+
+            if (TryDetectWindowsAdministrativeText(in ctx, out result))
                 return FinalizeResult(ref result, in ctx);
 
             if (TryDetectEncodedBlocks(in ctx, out result))

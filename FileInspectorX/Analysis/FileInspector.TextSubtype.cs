@@ -13,7 +13,7 @@ public static partial class FileInspector
             "toml" => "toml",
             "yml" or "yaml" => "yaml",
             "json" or "ndjson" or "jsonl" => "json",
-            "xml" or "admx" or "adml" => "xml",
+            "xml" or "admx" or "adml" or "cmtx" or "cmtl" or "tmplx" or "tmpll" or "dsml" => "xml",
             "csv" => "csv",
             "tsv" => "tsv",
             "log" => "log",

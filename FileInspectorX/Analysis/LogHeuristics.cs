@@ -66,6 +66,31 @@ internal static class LogHeuristics
         return lower.Contains("log file created at") || lower.Contains("packet");
     }
 
+    internal static bool LooksLikeSetupApiDeviceLog(string lower)
+    {
+        const string header = "[device install log]";
+        if (!lower.StartsWith(header, StringComparison.Ordinal) ||
+            lower.Length <= header.Length || lower[header.Length] is not ('\r' or '\n'))
+            return false;
+
+        using var lines = new StringReader(lower);
+        lines.ReadLine();
+        bool hasOsVersion = false;
+        bool hasArchitecture = false;
+        for (int i = 0; i < 8 && lines.ReadLine() is { } line; i++)
+        {
+            string entry = line.TrimStart();
+            hasOsVersion |= entry.StartsWith("os version =", StringComparison.Ordinal);
+            hasArchitecture |= entry.StartsWith("architecture =", StringComparison.Ordinal);
+            if (hasOsVersion && hasArchitecture) return true;
+        }
+        return false;
+    }
+
+    internal static bool LooksLikeAdConnectUpgradeLog(string lower) =>
+        lower.StartsWith("azure ad connect upgrade verbose:", StringComparison.Ordinal) &&
+        lower.Contains("sync engine auto upgrade starting:");
+
     internal static bool LooksLikePowerShellTranscript(string lower)
     {
         if (!lower.Contains("windows powershell transcript start")) return false;

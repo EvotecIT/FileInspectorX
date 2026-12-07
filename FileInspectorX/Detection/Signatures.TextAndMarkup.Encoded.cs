@@ -74,6 +74,10 @@ internal static partial class Signatures
                 bool hasQpHeader = headLower.Contains("content-transfer-encoding: quoted-printable");
                 int escapes = 0;
                 int softBreaks = 0;
+                bool encodedSeparator = false;
+                bool adjacentEscapes = false;
+                int previousEscape = -3;
+                int bareEquals = 0;
                 int printable = 0;
                 int nonWs = 0;
                 int limit = Math.Min(headStr.Length, OperationSettings.EncodedBase64ProbeChars);
@@ -85,6 +89,12 @@ internal static partial class Signatures
                         if (i + 2 < limit && IsHex(headStr[i + 1]) && IsHex(headStr[i + 2]))
                         {
                             escapes++;
+                            char first = headStr[i + 1], second = headStr[i + 2];
+                            encodedSeparator |= (first == '2' && second == '0') ||
+                                (first == '0' && second is '9' or 'A' or 'a' or 'D' or 'd') ||
+                                (first == '3' && second is 'D' or 'd');
+                            adjacentEscapes |= escapes > 1 && previousEscape == i - 3;
+                            previousEscape = i;
                             nonWs += 3;
                             printable += 3;
                             i += 2;
@@ -104,6 +114,7 @@ internal static partial class Signatures
                             i += 2;
                             continue;
                         }
+                        if (i + 2 < limit) bareEquals++;
                     }
 
                     if (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ')
@@ -114,9 +125,12 @@ internal static partial class Signatures
                 }
 
                 bool mostlyPrintable = nonWs > 0 && printable >= (int)(nonWs * 0.75);
+                // Ordinary key=value text can contain many isolated =HH sequences.
+                // Require additional evidence before treating an unlabelled sample as an encoded body.
                 bool qpLikely = hasQpHeader
                     ? (escapes >= 2 || softBreaks >= 1)
-                    : ((softBreaks >= 1 && escapes >= 2) || escapes >= 6);
+                    : bareEquals == 0 && ((softBreaks >= 1 && escapes >= 2) ||
+                        (!looksLogLike && escapes >= 6 && (encodedSeparator || adjacentEscapes)));
                 if ((declaredQp || qpLikely) && mostlyPrintable)
                 {
                     string details = hasQpHeader ? "qp:cte-header" :

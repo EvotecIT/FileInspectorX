@@ -120,7 +120,7 @@ public static partial class FileInspector
                 }
             }
             det = ApplyDeclaredBias(det, extDeclared);
-            TryValidateStructuredTextWithBudget(fs, det, skipAdmxAdml: true);
+            TryValidateStructuredTextWithBudget(fs, det, skipAdmxAdml: true, extDeclared);
             TryValidateAdmxAdmlXmlWellFormedness(fs, path, det, extDeclared);
             return Finish(det);
         } catch (OutOfMemoryException) { throw; }
@@ -319,7 +319,7 @@ public static partial class FileInspector
             var enriched = Enrich(text, src, stream, options);
             var deterministic = ApplyDeclaredBias(enriched, declaredExtension);
             using var completeTextSample = nonSeekableEof ? new MemoryReadStream(srcMemory) : null;
-            TryValidateStructuredTextWithBudget(completeTextSample ?? stream, deterministic, skipAdmxAdml: false);
+            TryValidateStructuredTextWithBudget(completeTextSample ?? stream, deterministic, skipAdmxAdml: false, declaredExtension);
             return ApplyLearnedClassification(deterministic, stream, options);
         }
         return Finish(Enrich(null, src, stream, options));

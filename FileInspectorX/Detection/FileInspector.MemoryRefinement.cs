@@ -7,25 +7,26 @@ public static partial class FileInspector
     private static unsafe ContentTypeDetectionResult? RefineMemoryDetection(
         ReadOnlySpan<byte> data,
         ReadOnlyMemory<byte>? memory,
-        ContentTypeDetectionResult? result)
+        ContentTypeDetectionResult? result,
+        string? declaredExtension = null)
     {
         if (result is null || data.IsEmpty) return result;
         if (memory.HasValue)
         {
             using var stream = new MemoryReadStream(memory.Value);
-            return Refine(stream, result);
+            return Refine(stream, result, declaredExtension);
         }
         fixed (byte* pointer = data)
         {
             using var stream = new UnmanagedMemoryStream(pointer, data.Length);
-            return Refine(stream, result);
+            return Refine(stream, result, declaredExtension);
         }
 
-        static ContentTypeDetectionResult Refine(Stream stream, ContentTypeDetectionResult detection)
+        static ContentTypeDetectionResult Refine(Stream stream, ContentTypeDetectionResult detection, string? declaredExtension)
         {
             if (detection.Extension == "ole2")
                 return TryRefineOle2Subtype(stream) ?? detection;
-            TryValidateStructuredTextWithBudget(stream, detection, skipAdmxAdml: false);
+            TryValidateStructuredTextWithBudget(stream, detection, skipAdmxAdml: false, declaredExtension);
             return detection;
         }
     }
