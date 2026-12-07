@@ -120,7 +120,7 @@ public static partial class FileInspector
                 }
             }
             det = ApplyDeclaredBias(det, extDeclared);
-            TryValidateStructuredTextWithBudget(fs, det, skipAdmxAdml: true);
+            TryValidateStructuredTextWithBudget(fs, det, skipAdmxAdml: true, extDeclared);
             TryValidateAdmxAdmlXmlWellFormedness(fs, path, det, extDeclared);
             return Finish(det);
         } catch (OutOfMemoryException) { throw; }

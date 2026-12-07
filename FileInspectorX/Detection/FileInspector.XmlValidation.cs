@@ -23,7 +23,7 @@ public static partial class FileInspector
     }
 
     private static StructuredValidationOutcome ValidateXmlWellFormed(Func<XmlReaderSettings, XmlReader> openReader, int sampleLength, out string? issue,
-        bool genericXmlOnly = false)
+        bool genericXmlOnly = false, (string Name, string NamespaceUri)? requiredRoot = null)
     {
         issue = "xml:validation-error";
         try
@@ -46,6 +46,9 @@ public static partial class FileInspector
                     return StructuredValidationOutcome.Failed;
                 if (reader.NodeType == XmlNodeType.Element)
                 {
+                    if (!hasRoot && requiredRoot is { } root &&
+                        (reader.LocalName != root.Name || reader.NamespaceURI != root.NamespaceUri))
+                        return StructuredValidationOutcome.Failed;
                     if (genericXmlOnly && !hasRoot && IsSpecializedMarkupRoot(reader))
                         return StructuredValidationOutcome.Failed;
                     hasRoot = true;

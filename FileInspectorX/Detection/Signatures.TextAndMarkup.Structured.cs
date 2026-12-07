@@ -217,6 +217,13 @@ internal static partial class Signatures
             }
         }
 
+        // SetupAPI begins with a bracketed header and assignments resembling a configuration file.
+        if (!ctx.ScriptCues && LogHeuristics.LooksLikeSetupApiDeviceLog(headLower))
+        {
+            result = new ContentTypeDetectionResult { Extension = "log", MimeType = "text/plain", Confidence = "Medium", Reason = "text:log-setupapi", ReasonDetails = "log:setupapi" };
+            return true;
+        }
+
         // TOML heuristic (tables + key=value). Guarded to avoid misclassifying INI/INF (common in Windows/GPO).
         {
             if (!declaredToml && (declaredIni || declaredInf))

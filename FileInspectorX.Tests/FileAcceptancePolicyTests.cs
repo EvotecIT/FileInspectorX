@@ -19,6 +19,48 @@ public sealed class FileAcceptancePolicyTests
     }
 
     [Theory]
+    [InlineData("cmtx", "policyComments")]
+    [InlineData("cmtl", "commentDefinitionResources")]
+    public void GroupPolicyCommentsRequireTheMatchingXmlRoot(string extension, string root)
+    {
+        string file = "comment." + extension;
+        const string schema = "http://www.microsoft.com/GroupPolicy/CommentDefinitions";
+        string xml = $"<{root} xmlns=\"{schema}\" revision=\"1.0\" schemaVersion=\"1.0\"></{root}>";
+
+        var result = Inspect(xml, file);
+        Assert.Equal(extension, result.Detection?.Extension);
+        Assert.Equal(ContentKind.Text, result.Kind);
+        Assert.Equal(StructuredValidationOutcome.Passed, result.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+
+        foreach (string invalid in new[] { xml.Replace(schema, "urn:other"), xml.Replace(root, "other"), xml + "<other/>" })
+            Assert.Equal(FileAcceptanceDecision.Rejected, FileInspector.EvaluateAcceptance(Inspect(invalid, file), file).Decision);
+    }
+
+    [Theory]
+    [InlineData("setupapi.dev.log", "log", "OS Version = 10.0.26100\r\n     Architecture = amd64")]
+    [InlineData("settings.ini", "ini", "description = os version = unknown and architecture = unknown")]
+    public void SetupApiDeviceLogRequiresSeparateHeaderFields(string file, string expected, string headerFields)
+    {
+        string content = $"[Device Install Log]\r\n     {headerFields}\r\n\r\n[Device.Installation]\r\nstatus = 1\r\n";
+        var result = Inspect(content, file);
+        Assert.Equal(expected, result.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Theory]
+    [InlineData("reference.csv", "csv", "profile,input,output\nreference-a.icc,1:2:3,4:5:6\nreference-b.icc,10:20:30,40:50:60\n")]
+    [InlineData("settings.yaml", "yml", "service:read: true\nservice:write: false\n")]
+    [InlineData("measurements.tsv", "tsv", "12\"\tboard\n8\"\trod\n")]
+    [InlineData("labels.tsv", "tsv", "A\t\"x,y\"\nB\t\"p,q\"\n")]
+    public void TextPunctuationIsInterpretedInTheDocumentFormat(string file, string expected, string content)
+    {
+        var result = Inspect(content, file);
+        Assert.Equal(expected, result.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Theory]
     [InlineData("report.pdf:payload.exe")]
     [InlineData("../report.pdf")]
     [InlineData("C:\\uploads\\report.pdf")]
@@ -107,6 +149,16 @@ public sealed class FileAcceptancePolicyTests
     }
 
     [Fact]
+    public void AdConnectUpgradeHeaderIdentifiesTheLogWithoutItsFilename()
+    {
+        const string log = "Azure AD Connect Upgrade Verbose: 101 : ======\r\n" +
+                           "Azure AD Connect Upgrade Verbose: 101 : Sync Engine Auto Upgrade Starting: 12/07/2026 09:00:00\r\n";
+        var result = FileInspector.Detect(Encoding.UTF8.GetBytes(log));
+        Assert.Equal("log", result?.Extension);
+        Assert.Equal("text:log-adconnect-upgrade", result?.Reason);
+    }
+
+    [Fact]
     public void InvalidUtf8CannotBecomeValidXmlThroughReplacementCharacters()
     {
         const string fileName = "rule.xml";
@@ -148,6 +200,9 @@ public sealed class FileAcceptancePolicyTests
     [Theory]
     [InlineData("\"ready\"")]
     [InlineData("6")]
+    [InlineData("42")]
+    [InlineData("-1")]
+    [InlineData("\"\"")]
     [InlineData("-42.25e2")]
     [InlineData("true")]
     [InlineData("null")]
@@ -157,6 +212,18 @@ public sealed class FileAcceptancePolicyTests
         var result = Inspect(json, file);
         Assert.Equal("json", result.Detection?.Extension);
         Assert.Equal(StructuredValidationOutcome.Passed, result.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Fact]
+    public void ShortUtf16JsonScalarPreservesItsDetectedEncoding()
+    {
+        const string file = "number.json";
+        byte[] bytes = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("    1")).ToArray();
+        var result = FileInspector.Inspect(bytes,
+            new() { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false }, file);
+
+        Assert.Equal("application/json; charset=utf-16le", result.Detection?.MimeType);
         Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
     }
 
@@ -190,6 +257,41 @@ public sealed class FileAcceptancePolicyTests
             new() { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false }, file);
         Assert.Equal(StructuredValidationOutcome.Failed, result.Detection?.StructuredValidation);
         Assert.Equal(FileAcceptanceDecision.Rejected, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Fact]
+    public void JsonLinesDeclarationRetainsInvalidStructureEvenWithMatchingDisabled()
+    {
+        const string file = "events.jsonl";
+        var result = Inspect("{\"value\":::1}", file);
+        var verdict = FileInspector.EvaluateAcceptance(result, file, new FileAcceptanceOptions { RequireDeclaredTypeMatch = false });
+
+        Assert.Equal(StructuredValidationOutcome.Failed, result.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Rejected, verdict.Decision);
+        Assert.Contains("file-policy:invalid-structure", verdict.Reasons);
+    }
+
+    [Theory]
+    [InlineData("events.jsonl", "{\n  \"value\": 1\n}")]
+    [InlineData("comment.cmtx", "<?xml version=\"1.0\"?><policyComments xmlns=\"http://www.microsoft.com/GroupPolicy/CommentDefinitions\"/><extra/>")]
+    public void InvalidStructuredTextIsRejectedAcrossInputTypes(string file, string content)
+    {
+        var options = new FileInspector.DetectionOptions { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false };
+        var policy = new FileAcceptanceOptions { RequireDeclaredTypeMatch = false };
+        byte[] bytes = Encoding.UTF8.GetBytes(content);
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + "-" + file);
+        try
+        {
+            File.WriteAllBytes(path, bytes);
+            using var stream = new MemoryStream(bytes);
+            var results = new[] { FileInspector.Inspect(bytes, options, file), FileInspector.Inspect(stream, options, file), FileInspector.Inspect(path, options) };
+            foreach (var result in results)
+            {
+                Assert.Equal(StructuredValidationOutcome.Failed, result.Detection?.StructuredValidation);
+                Assert.Contains("file-policy:invalid-structure", FileInspector.EvaluateAcceptance(result, file, policy).Reasons);
+            }
+        }
+        finally { File.Delete(path); }
     }
 
     [Theory]

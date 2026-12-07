@@ -114,18 +114,27 @@ public static partial class FileInspector
         string? declared = declaredExtension?.Trim().TrimStart('.').ToLowerInvariant();
         bool canRefine = !det.IsDangerous && ext is ("txt" or "qp" or "hex" or "b64");
         bool tryXmlWithoutDeclaration = canRefine && declared == "xml";
+        string? commentRoot = declared switch
+        {
+            "cmtx" => "policyComments",
+            "cmtl" => "commentDefinitionResources",
+            _ => null
+        };
+        bool tryGroupPolicyComment = commentRoot != null && (canRefine || ext == "xml");
         bool tryDeclaredJson = canRefine && declared == "json";
         bool tryDeclaredLines = (canRefine || ext == "json") && declared is ("jsonl" or "ndjson");
         bool jsonLines = ext == "ndjson" || tryDeclaredLines;
         bool knownJson = ext is "json" or "ndjson";
         bool validateJson = knownJson || tryDeclaredJson || jsonLines;
-        if (!tryDeclaredLines && ext is ("xml" or "json" or "ndjson") && det.StructuredValidation == StructuredValidationOutcome.Passed)
+        string? knownFormat = knownJson ? "json" : tryGroupPolicyComment && ext == "xml" ? "xml" : null;
+        if (!tryDeclaredLines && !tryGroupPolicyComment && ext is ("xml" or "json" or "ndjson") &&
+            det.StructuredValidation == StructuredValidationOutcome.Passed)
             return;
         if (ext == "admx" || ext == "adml")
         {
             if (skipAdmxAdml) return;
         }
-        else if (ext != "json" && ext != "xml" && !tryXmlWithoutDeclaration && !tryDeclaredJson && !jsonLines)
+        else if (ext != "json" && ext != "xml" && !tryXmlWithoutDeclaration && !tryGroupPolicyComment && !tryDeclaredJson && !jsonLines)
         {
             return;
         }
@@ -135,16 +144,16 @@ public static partial class FileInspector
         long budget = OperationSettings.DetectionReadBudgetBytes;
         if (budget <= 0)
         {
-            if (knownJson) MarkJsonValidationSkipped(det, "json:validation-size-limit");
+            if (knownFormat != null) MarkStructuredValidationSkipped(det, knownFormat + ":validation-size-limit");
             return;
         }
         if (budget > MaxStructuredValidationBytes) budget = MaxStructuredValidationBytes;
 
         long len = -1;
         try { len = stream.Length; } catch { len = -1; }
-        if ((tryXmlWithoutDeclaration || tryDeclaredJson || tryDeclaredLines) && (len <= 0 || len > budget))
+        if ((tryXmlWithoutDeclaration || tryGroupPolicyComment || tryDeclaredJson || tryDeclaredLines) && (len <= 0 || len > budget))
         {
-            if (knownJson) MarkJsonValidationSkipped(det, "json:validation-size-limit");
+            if (knownFormat != null) MarkStructuredValidationSkipped(det, knownFormat + ":validation-size-limit");
             return;
         }
         long readBytes = budget;
@@ -172,20 +181,30 @@ public static partial class FileInspector
         }
 
         bool complete = len > 0 && n >= len;
-        if (validateJson && !complete)
+        if ((validateJson || tryGroupPolicyComment) && !complete)
         {
-            if (knownJson) MarkJsonValidationSkipped(det, budgetLimited ? "json:validation-size-limit" : "json:validation-incomplete");
+            if (knownFormat != null)
+                MarkStructuredValidationSkipped(det, knownFormat + (budgetLimited ? ":validation-size-limit" : ":validation-incomplete"));
             return;
         }
         if (n <= 0) return;
 
-        if (tryXmlWithoutDeclaration)
+        if (tryXmlWithoutDeclaration || tryGroupPolicyComment)
         {
             if (!complete) return;
             using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
-            if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true) != StructuredValidationOutcome.Passed)
-                return;
-            ApplyValidatedTextType(det, "xml");
+            (string, string)? requiredRoot = commentRoot == null ? null : (commentRoot, "http://www.microsoft.com/GroupPolicy/CommentDefinitions");
+            if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true, requiredRoot: requiredRoot) == StructuredValidationOutcome.Passed)
+            {
+                ApplyValidatedTextType(det, declared!);
+            }
+            else if (ext == "xml")
+            {
+                // A failed subtype guess still needs ordinary XML validation on the original bytes.
+                xmlBytes.Position = 0;
+                var validation = ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out var issue);
+                RecordXmlValidation(det, validation, issue, budgetLimited: false);
+            }
             return;
         }
 
@@ -205,16 +224,16 @@ public static partial class FileInspector
         if (validateJson)
         {
             bool jsonValid = JsonStructureValidator.TryValidate(sample, n, out bool jsonSkipped, allowScalar: tryDeclaredJson, newlineDelimited: jsonLines);
-            if (tryDeclaredJson || tryDeclaredLines)
+            if (jsonValid && (tryDeclaredJson || tryDeclaredLines))
             {
-                if (!jsonValid) return;
                 ApplyValidatedTextType(det, jsonLines ? "ndjson" : "json");
             }
             if (!jsonValid)
             {
+                if (!knownJson) return;
                 if (jsonSkipped)
                 {
-                    MarkJsonValidationSkipped(det, OperationSettings.JsonStructuralValidationEnabled ? "json:validation-limit" : "json:validation-disabled");
+                    MarkStructuredValidationSkipped(det, OperationSettings.JsonStructuralValidationEnabled ? "json:validation-limit" : "json:validation-disabled");
                     return;
                 }
                 det.Confidence = "Low";
@@ -256,10 +275,16 @@ public static partial class FileInspector
             return;
         }
         var xmlValidation = ValidateXmlWellFormed(sample, out var validationReason);
+        RecordXmlValidation(det, xmlValidation, validationReason, budgetLimited);
+    }
+
+    private static void RecordXmlValidation(ContentTypeDetectionResult det, StructuredValidationOutcome xmlValidation, string? validationReason, bool budgetLimited)
+    {
         if (xmlValidation != StructuredValidationOutcome.Passed)
         {
             det.Confidence = "Low";
-            det.Reason = AppendReason(det.Reason, validationReason!);
+            if (validationReason != null && det.Reason?.IndexOf(validationReason, StringComparison.Ordinal) is null or < 0)
+                det.Reason = AppendReason(det.Reason, validationReason);
             det.ValidationIssues = validationReason == null ? Array.Empty<string>() : new[] { validationReason };
             det.ValidationStatus = xmlValidation switch
             {
@@ -277,7 +302,7 @@ public static partial class FileInspector
         }
     }
 
-    private static void MarkJsonValidationSkipped(ContentTypeDetectionResult det, string reason)
+    private static void MarkStructuredValidationSkipped(ContentTypeDetectionResult det, string reason)
     {
         det.ValidationStatus = "skipped";
         det.ValidationIssues = new[] { reason };
@@ -285,8 +310,16 @@ public static partial class FileInspector
 
     private static void ApplyValidatedTextType(ContentTypeDetectionResult det, string extension)
     {
+        string? existingMime = det.MimeType;
+        int charsetStart = existingMime?.IndexOf("; charset=", StringComparison.OrdinalIgnoreCase) ?? -1;
         det.Extension = extension;
-        det.MimeType = extension == "ndjson" ? "application/x-ndjson" : "application/" + extension;
+        det.MimeType = extension switch
+        {
+            "ndjson" => "application/x-ndjson",
+            "cmtx" or "cmtl" => "application/xml",
+            _ => "application/" + extension
+        };
+        if (charsetStart >= 0) det.MimeType += existingMime!.Substring(charsetStart);
         det.Confidence = "Medium";
         det.Reason = "text:" + extension;
         det.ReasonDetails = null;
