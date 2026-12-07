@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Xml;
 
 namespace FileInspectorX;
 
@@ -31,7 +32,7 @@ internal static partial class Signatures
     }
 
     private static int Count(ReadOnlySpan<byte> l, byte ch) { int c = 0; for (int i = 0; i < l.Length; i++) if (l[i] == ch) c++; return c; }
-    private static (string? Csv, string? Tsv) GetDelimitedEvidence(ReadOnlySpan<byte> head)
+    private static (string? Csv, string? Tsv, bool PipeAssignments) GetDelimitedEvidence(ReadOnlySpan<byte> head)
     {
         var comma = InspectDelimiter(head, (byte)',');
         var semicolon = InspectDelimiter(head, (byte)';');
@@ -45,16 +46,35 @@ internal static partial class Signatures
         bool quotedCsv = comma.Quoted || semicolon.Quoted || pipe.Repeated && pipe.Quoted;
         if (!quotedCsv && (tab.Quoted || tab.Repeated)) csv = null;
         if (quotedCsv && !tab.Quoted) tsv = null;
-        return (csv, tsv);
+        return (csv, tsv, pipe.Assignments);
     }
 
-    private static (bool Repeated, bool Single, bool Quoted) InspectDelimiter(ReadOnlySpan<byte> head, byte delimiter)
+    private static (bool Repeated, bool Single, bool Quoted, bool Assignments) InspectDelimiter(ReadOnlySpan<byte> head, byte delimiter)
     {
         var first = TakeDelimitedRecord(head, delimiter, out var rest, out int firstCount, out bool firstQuoted);
-        var second = TakeDelimitedRecord(rest, delimiter, out _, out int secondCount, out bool secondQuoted);
+        var second = TakeDelimitedRecord(rest, delimiter, out var remaining, out int secondCount, out bool secondQuoted);
         bool repeated = firstCount >= 1 && secondCount >= 1 && Math.Abs(firstCount - secondCount) <= 2;
+        if (repeated && firstCount != secondCount)
+        {
+            // Unequal counts can come from sentence punctuation rather than columns.
+            // Ask a third record to corroborate them when one is present.
+            var third = TakeDelimitedRecord(remaining, delimiter, out _, out int thirdCount, out _);
+            repeated = thirdCount > 0 || TrimBytes(third).IsEmpty;
+        }
+        bool assignments = repeated && delimiter == (byte)'|' && !firstQuoted && !secondQuoted &&
+            HasAssignmentBeforePipe(first) && HasAssignmentBeforePipe(second);
         bool single = second.IsEmpty && firstCount >= 2 && LooksLikeSingleLineDelimitedRecord(first, delimiter);
-        return (repeated, single, (repeated || single) && (firstQuoted || secondQuoted));
+        return (repeated && !assignments, single, (repeated || single) && (firstQuoted || secondQuoted), assignments);
+    }
+
+    private static bool HasAssignmentBeforePipe(ReadOnlySpan<byte> line)
+    {
+        int equals = line.IndexOf((byte)'=');
+        int pipe = line.IndexOf((byte)'|');
+        if (equals < 1 || pipe <= equals + 1 || !char.IsLetter((char)line[0])) return false;
+        foreach (byte value in line.Slice(0, equals))
+            if (!char.IsLetterOrDigit((char)value) && value is not ((byte)' ' or (byte)'_' or (byte)'-' or (byte)'.')) return false;
+        return true;
     }
 
     private static ReadOnlySpan<byte> TakeDelimitedRecord(ReadOnlySpan<byte> sample, byte delimiter, out ReadOnlySpan<byte> rest, out int count, out bool hasQuotedFields)
@@ -172,11 +192,29 @@ internal static partial class Signatures
         }
         if (l.Length - i < 10) return false;
         bool y = IsDigit(l[i + 0]) && IsDigit(l[i + 1]) && IsDigit(l[i + 2]) && IsDigit(l[i + 3]);
+        if (y && l[i + 4] == (byte)'.') return LooksLikeOrdinalLogTimestamp(l.Slice(i));
         bool sep1 = l[i + 4] == (byte)'-' || l[i + 4] == (byte)'/';
         bool m = IsDigit(l[i + 5]) && IsDigit(l[i + 6]);
         bool sep2 = l[i + 7] == (byte)'-' || l[i + 7] == (byte)'/';
         bool d = IsDigit(l[i + 8]) && IsDigit(l[i + 9]);
         return y && sep1 && m && sep2 && d;
+    }
+
+    // Ordinal-date field-system logs start each record with yyyy.ddd.HH:mm:ss.ff;.
+    private static bool LooksLikeOrdinalLogTimestamp(ReadOnlySpan<byte> line)
+    {
+        if (line.Length < 22 || line[8] != (byte)'.' || line[11] != (byte)':' || line[14] != (byte)':' ||
+            line[17] != (byte)'.' || line[20] != (byte)';' || !IsDigit(line[5])) return false;
+
+        int daySuffix = ReadPair(line, 6);
+        int day = (line[5] - (byte)'0') * 100 + daySuffix;
+        return daySuffix >= 0 && day is >= 1 and <= 366 &&
+               ReadPair(line, 9) is >= 0 and <= 23 && ReadPair(line, 12) is >= 0 and <= 59 &&
+               ReadPair(line, 15) is >= 0 and <= 60 && ReadPair(line, 18) >= 0;
+
+        static int ReadPair(ReadOnlySpan<byte> value, int offset) =>
+            IsDigit(value[offset]) && IsDigit(value[offset + 1])
+                ? (value[offset] - (byte)'0') * 10 + value[offset + 1] - (byte)'0' : -1;
     }
 
     private static bool StartsWithToken(ReadOnlySpan<byte> l, string token)
@@ -381,14 +419,47 @@ internal static partial class Signatures
                (HasOpeningHtmlTag(start, "<title") || HasOpeningHtmlTag(start, "<meta") || HasOpeningHtmlTag(start, "<link"));
     }
 
+    private const string RdfXmlNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    internal const string RdfXmlMime = "application/rdf+xml";
+
+    private static bool LooksLikeRdfXml(string text, string? root)
+    {
+        if (root == null || (root != "RDF" && !root.EndsWith(":RDF", StringComparison.Ordinal)) ||
+            text.IndexOf(RdfXmlNamespace, StringComparison.Ordinal) < 0) return false;
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings {
+                XmlResolver = null, DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = text.Length
+            });
+            return reader.MoveToContent() == XmlNodeType.Element && reader.LocalName == "RDF" &&
+                   reader.NamespaceURI == RdfXmlNamespace;
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+    }
+
     private static bool IsTagNameBoundary(char value) => value is '>' or ' ' or '\t' or '\r' or '\n' or '\f';
 
     private static bool HasOpeningHtmlTag(ReadOnlySpan<char> lower, string startTag)
     {
-        int index = lower.IndexOf(startTag.AsSpan(), StringComparison.Ordinal);
-        if (index < 0) return false;
-        int end = index + startTag.Length;
-        return end < lower.Length && IsTagNameBoundary(lower[end]);
+        while (true)
+        {
+            int marker = lower.IndexOf('<');
+            if (marker < 0) return false;
+            var tag = lower.Slice(marker);
+            if (tag.StartsWith("<!--".AsSpan(), StringComparison.Ordinal))
+            {
+                int commentEnd = tag.Slice(4).IndexOf("-->".AsSpan());
+                if (commentEnd < 0) return false;
+                lower = tag.Slice(commentEnd + 7);
+                continue;
+            }
+            if (tag.Length > startTag.Length && tag.StartsWith(startTag.AsSpan(), StringComparison.Ordinal) &&
+                IsTagNameBoundary(tag[startTag.Length])) return true;
+            lower = tag.Slice(1);
+        }
     }
 
     private static bool LooksIniSectionLine(ReadOnlySpan<byte> line)
@@ -626,6 +697,20 @@ internal static partial class Signatures
         "ddd, d MMM yyyy HH:mm zzz", "d MMM yyyy HH:mm zzz"
     };
 
+    private static bool LooksLikeMboxText(ReadOnlySpan<byte> head)
+    {
+        if (!head.StartsWith("From "u8)) return false;
+        int newline = head.IndexOf((byte)'\n');
+        if (newline < 0) return false;
+        var separator = TrimBytes(head.Slice(5, newline - 5));
+        int endOfAddress = separator.IndexOf((byte)' ');
+        if (endOfAddress < 1 || separator.Slice(0, endOfAddress).IndexOf((byte)'@') <= 0) return false;
+
+        return DateTime.TryParseExact(Utf8(separator.Slice(endOfAddress + 1)), "ddd MMM d HH:mm:ss yyyy",
+                   CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _) &&
+               LooksLikeEmailText(head.Slice(newline + 1), out bool hasMailEnvelope) && hasMailEnvelope;
+    }
+
     private static bool LooksLikeEmailText(ReadOnlySpan<byte> head, out bool hasMailEnvelope)
     {
         hasMailEnvelope = false;
@@ -641,7 +726,7 @@ internal static partial class Signatures
 
         int lineStart = 0;
         int scanned = 0;
-        for (int i = 0; i < head.Length && scanned < 24; i++)
+        for (int i = 0; i < head.Length && scanned < 64; i++)
         {
             if (head[i] != (byte)'\n' && i != head.Length - 1) continue;
 

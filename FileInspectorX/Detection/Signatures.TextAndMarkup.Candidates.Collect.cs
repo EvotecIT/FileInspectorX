@@ -319,7 +319,7 @@ internal static partial class Signatures
 
         if (!logCuesLocal && !scriptCues)
         {
-            var (csv, tsv) = GetDelimitedEvidence(head);
+            var (csv, tsv, _) = GetDelimitedEvidence(head);
             if (csv != null) AddCandidate("csv", "text/csv", "Low", "text:csv", csv);
             if (tsv != null) AddCandidate("tsv", "text/tab-separated-values", "Low", "text:tsv", tsv);
         }

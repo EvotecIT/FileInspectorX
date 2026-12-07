@@ -116,6 +116,7 @@ public static class FriendlyNames
             case "adml": return "Group Policy ADML resource file";
             case "toml": return "TOML document";
             case "eml":  return "Email message (.eml)";
+            case "mbox": return "Email mailbox (.mbox)";
             // 'log' handled below to allow richer labels
             case "csv":  return "CSV (comma-separated values)";
             case "tsv":  return "TSV (tab-separated values)";

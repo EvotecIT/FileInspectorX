@@ -10,6 +10,20 @@ public sealed class FileAcceptancePolicyTests
         new FileInspector.DetectionOptions { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false }, name);
 
     [Fact]
+    public void RecognizedMailboxRequiresAttachmentInspectionCoverage()
+    {
+        const string fileName = "inventory.mbox";
+        var analysis = Inspect("From report@example.invalid Wed Jun 11 08:09:10 2031\n" +
+                               "From: report@example.invalid\nTo: inventory@example.invalid\n" +
+                               "Date: Wed, 11 Jun 2031 08:09:10 +0000\nSubject: Monthly inventory\n\nReport complete.\n", fileName);
+
+        Assert.Equal("mbox", analysis.Detection?.Extension);
+        var result = FileInspector.EvaluateAcceptance(analysis, fileName);
+        Assert.Equal(FileAcceptanceDecision.Incomplete, result.Decision);
+        Assert.Contains("file-policy:document-coverage-unavailable", result.Reasons);
+    }
+
+    [Fact]
     public void RecognizedCompleteTextIsAcceptedUnderTheSelectedPolicy()
     {
         var analysis = Inspect("A normal message for the recipient.\n", "message.txt");

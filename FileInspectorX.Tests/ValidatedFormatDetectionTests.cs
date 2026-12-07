@@ -13,6 +13,8 @@ public sealed class ValidatedFormatDetectionTests
         yield return Sample("zip", TestHelpers.CreateEmptyZip(), 0);
         yield return Sample("ole2", Ole2(), 28, "Medium");
         yield return Sample("pdf", Encoding.ASCII.GetBytes("%PDF-1.7\n"), 6, "Medium");
+        yield return Sample("pdf", Encoding.ASCII.GetBytes(" \r\n%PDF-1.7\n"), 9, "Medium");
+        yield return Sample("tar", V7Tar(), 148, "Medium");
         yield return Sample("jpg", TestHelpers.CreateMinimalJpeg(), 0, "Medium");
         yield return Sample("bmp", Bmp(), 14);
         yield return Sample("gz", Gzip(), 2, "Medium");
@@ -39,6 +41,23 @@ public sealed class ValidatedFormatDetectionTests
         yield return Sample("deb", Deb(), 80);
         yield return Sample("vhd", Vhd(), 512);
         yield return Sample("vhdx", Vhdx(), 64 * 1024, "Medium");
+    }
+
+    private static byte[] V7Tar()
+    {
+        const int payloadSize = 128 * 1024;
+        var archive = new byte[512 + payloadSize + 1024];
+        var header = new byte[512];
+        Encoding.ASCII.GetBytes("inventory.txt").CopyTo(header, 0);
+        Encoding.ASCII.GetBytes("0000644").CopyTo(header, 100);
+        Encoding.ASCII.GetBytes("0000000").CopyTo(header, 108);
+        Encoding.ASCII.GetBytes("0000000").CopyTo(header, 116);
+        Encoding.ASCII.GetBytes(Convert.ToString(payloadSize, 8).PadLeft(11, '0')).CopyTo(header, 124);
+        Encoding.ASCII.GetBytes("00000000000").CopyTo(header, 136);
+        TestHelpers.SealTarHeader(header);
+        header.CopyTo(archive, 0);
+        Encoding.ASCII.GetBytes("shelf,quantity\n").CopyTo(archive, 512);
+        return archive;
     }
 
     [Theory]

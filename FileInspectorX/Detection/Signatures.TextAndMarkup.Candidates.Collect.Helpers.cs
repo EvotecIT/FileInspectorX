@@ -112,7 +112,9 @@ internal static partial class Signatures
         var markup = TrimBytes(head);
         if (markup.IsEmpty || markup[0] != (byte)'<') return;
 
-        var rootLower = TryGetXmlRootName(headLower);
+        var root = TryGetXmlRootName(headStr);
+        var rootLower = root?.ToLowerInvariant();
+        bool rdfXml = LooksLikeRdfXml(headStr, root);
         if (!string.IsNullOrEmpty(rootLower))
         {
             var rootLowerValue = rootLower!;
@@ -141,7 +143,11 @@ internal static partial class Signatures
                 addCandidate("adml", "application/xml", admlHigh ? "High" : "Medium", "text:adml", details, xmlWellFormed ? xmlWellFormedBoost : 0, null);
             }
         }
-        if (HasXmlDeclaration(head))
+        if (rdfXml)
+        {
+            addCandidate("xml", RdfXmlMime, "Medium", "text:xml", "xml:rdf-root", 0, null);
+        }
+        else if (HasXmlDeclaration(head))
         {
             var ext = declaredAdmx ? "admx" : (declaredAdml ? "adml" : "xml");
             bool xmlComplete = LooksLikeCompleteXml(headLower, null);

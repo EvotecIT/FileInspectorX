@@ -131,7 +131,7 @@ internal static partial class Signatures
 
         if (!logCues && !scriptCues)
         {
-            var (csv, tsv) = GetDelimitedEvidence(head);
+            var (csv, tsv, pipeAssignments) = GetDelimitedEvidence(head);
             if (csv != null && (csv != "csv:single-line" || tsv != "tsv:tabs-2lines"))
             {
                 result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = csv };
@@ -140,6 +140,11 @@ internal static partial class Signatures
             if (tsv != null)
             {
                 result = new ContentTypeDetectionResult { Extension = "tsv", MimeType = "text/tab-separated-values", Confidence = "Low", Reason = "text:tsv", ReasonDetails = tsv };
+                return true;
+            }
+            if (pipeAssignments)
+            {
+                result = new ContentTypeDetectionResult { Extension = "txt", MimeType = "text/plain", Confidence = "Low", Reason = "text:plain", ReasonDetails = PipeAssignmentList };
                 return true;
             }
         }

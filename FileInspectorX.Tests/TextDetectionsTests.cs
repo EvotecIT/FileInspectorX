@@ -3,6 +3,67 @@ using Xunit;
 namespace FileInspectorX.Tests;
 
 public class TextDetectionsTests {
+    [Theory]
+    [InlineData("2031.283.06:09:10.12;station opened\n2031.283.06:09:11.05;antenna,ready\n2031.283.06:09:11.32;sample,1,2,3\n", "log", "text/plain")]
+    [InlineData("lobby=1|2\nwarehouse=3|4\nworkshop=5|6\n", "txt", "text/plain")]
+    public void TextRecordsAreNotMisidentifiedAsCsv(string text, string expectedExtension, string expectedMime)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text));
+
+        Assert.Equal(expectedExtension, result?.Extension);
+        Assert.Equal(expectedMime, result?.MimeType);
+    }
+
+    [Fact]
+    public void FixedWidthRowsAreNotAStandaloneBase64Payload()
+    {
+        string text = "time      status  reading\n" + new string('_', 80) + "\n" +
+                      string.Concat(Enumerable.Range(0, 40).Select(i => $"20310611 {i:D4} OK       12345678\n"));
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text));
+
+        Assert.Equal("text/plain", result?.MimeType);
+    }
+
+    [Fact]
+    public void NumberedReportLinesAreNotAStandaloneHexPayload()
+    {
+        string text = "sample 1 found with 250 records, describing count\n\tlocation (6.2,-4.7,5.1)\n" +
+                      string.Concat(Enumerable.Range(100, 250).Select(i => $"\t{i}\n"));
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(text), declaredExtension: "log");
+
+        Assert.Equal("log", result?.Extension);
+    }
+
+    [Theory]
+    [InlineData(false, "eml", "message/rfc822")]
+    [InlineData(true, "mbox", "application/mbox")]
+    public void MailEnvelopeIsRecognizedAfterABoundedSeriesOfExtensionHeaders(bool mailbox, string extension, string mime)
+    {
+        string message = (mailbox ? "From report@example.invalid Wed Jun 11 08:09:10 2031\n" : "") +
+                         string.Concat(Enumerable.Range(0, 28).Select(i => $"X-Trace-{i}: Checked\n")) +
+                         "From: report@example.invalid\nTo: inventory@example.invalid\n" +
+                         "Date: Wed, 11 Jun 2031 08:09:10 +0000\nSubject: Shelf count\n\nReport complete.\n";
+
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(message));
+
+        Assert.Equal(extension, result?.Extension);
+        Assert.Equal(mime, result?.MimeType);
+    }
+
+    [Theory]
+    [InlineData("<?xml version='1.0'?><graph:RDF xmlns:graph='http://www.w3.org/1999/02/22-rdf-syntax-ns#'/>", "application/rdf+xml")]
+    [InlineData("<?xml version='1.0'?><graph:RDF xmlns:graph='urn:example:graph' xmlns:unused='http://www.w3.org/1999/02/22-rdf-syntax-ns#'/>", "application/xml")]
+    public void RdfXmlSubtypeRequiresQualifiedRoot(string xml, string mime)
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        Assert.Equal("xml", result?.Extension);
+        Assert.Equal(mime, result?.MimeType);
+        Assert.Equal(mime == "application/xml", FileInspector.CompareDeclared("rdf", result).Mismatch);
+    }
+
     [Fact]
     public void SlashDatedLogEntriesWithIndentedDetailsDetectAsLog()
     {
@@ -47,6 +108,7 @@ public class TextDetectionsTests {
     [InlineData("<HTML><HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY></HTML>")]
     [InlineData("\r\n <HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY>")]
     [InlineData("<!-- generated > archived -->\n<!-- overview -->\n<!DOCTYPE html>\n<title>Report</title><p>Finished</p><script>window.alert('finished');</script>")]
+    [InlineData("<head><!-- <title-fragment> is a placeholder --><title>Inventory</title></head><body><script>window.alert('loaded');</script></body>")]
     public void LegacyHtmlWithInlineScriptKeepsHtmlAsTheDocumentType(string html)
     {
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "txt");
@@ -54,6 +116,14 @@ public class TextDetectionsTests {
         Assert.NotNull(result);
         Assert.Equal("html", result!.Extension);
         Assert.Equal("text/html", result.MimeType);
+    }
+
+    [Fact]
+    public void CommentedTitleDoesNotTurnAnXmlHeadElementIntoHtml()
+    {
+        var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes("<head><!-- <title>Draft</title> --><counter>3</counter></head>"), declaredExtension: "xml");
+
+        Assert.Equal("xml", result?.Extension);
     }
 
     [Fact]

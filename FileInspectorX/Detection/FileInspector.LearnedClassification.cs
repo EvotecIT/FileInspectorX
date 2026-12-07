@@ -208,8 +208,7 @@ public static partial class FileInspector
         {
             disposition = LearnedClassificationDisposition.Agreed;
         }
-        else if (CanLearnedPredictionFill(result) &&
-                 !learnedIsGeneric &&
+        else if (!learnedIsGeneric && CanLearnedPredictionFill(result, learnedExtension) &&
                  !string.IsNullOrWhiteSpace(learnedExtension))
         {
             result.Extension = learnedExtension!;
@@ -599,8 +598,11 @@ public static partial class FileInspector
         return extensions;
     }
 
-    private static bool CanLearnedPredictionFill(ContentTypeDetectionResult result)
+    private static bool CanLearnedPredictionFill(ContentTypeDetectionResult result, string? learnedExtension)
     {
+        if ((learnedExtension == "xml" && result.ReasonDetails == Signatures.EmbeddedXmlDeclaration) ||
+            (learnedExtension == "vbs" && result.ReasonDetails == Signatures.PipeAssignmentList)) return false;
+
         if (string.IsNullOrWhiteSpace(result.Extension))
             return true;
 

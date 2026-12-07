@@ -130,6 +130,11 @@ internal static partial class Signatures
         if (markup.Length >= 5 && markup[0] == (byte)'<')
         {
             var root = TryGetXmlRootName(headStr);
+            if (LooksLikeRdfXml(headStr, root))
+            {
+                result = new ContentTypeDetectionResult { Extension = "xml", MimeType = RdfXmlMime, Confidence = "Medium", Reason = "text:xml", ReasonDetails = "xml:rdf-root" };
+                return true;
+            }
             if (root != null && root.Length > 0)
             {
                 var rootLower = root.ToLowerInvariant();
@@ -192,6 +197,11 @@ internal static partial class Signatures
 
         // A mail envelope can identify a message before its body matches YAML or TOML.
         // Short header blocks still share syntax with settings and need lower precedence.
+        if (LooksLikeMboxText(head))
+        {
+            result = new ContentTypeDetectionResult { Extension = "mbox", MimeType = "application/mbox", Confidence = "Medium", Reason = "text:mbox" };
+            return true;
+        }
         bool email = LooksLikeEmailText(head, out bool hasMailEnvelope);
         if (hasMailEnvelope)
         {

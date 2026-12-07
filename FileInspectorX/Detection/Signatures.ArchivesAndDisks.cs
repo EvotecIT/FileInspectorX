@@ -217,11 +217,24 @@ internal static partial class Signatures {
                  (validationBudgetExceeded ? ";validation-budget-exceeded" : string.Empty)
     };
 
-    internal static bool TryMatchTar(ReadOnlySpan<byte> src, out ContentTypeDetectionResult? result) {
+    internal static bool TryMatchTar(ReadOnlySpan<byte> src, out ContentTypeDetectionResult? result,
+        Stream? source = null, long? completeLength = null) {
         result = null;
         if (src.Length < 265) return false;
         if (src.Slice(257, 5).SequenceEqual("ustar"u8)) { result = new ContentTypeDetectionResult { Extension = "tar", MimeType = "application/x-tar", Confidence = "High", Reason = "ustar" }; return true; }
-        return false;
+        if (!LooksLikeV7TarHeader(src)) return false;
+
+        bool complete;
+        bool valid = source?.CanSeek == true && source.Length > src.Length
+            ? TryValidateCompleteTarArchive(source, 0, source.Length, null, out complete, allowV7: true)
+            : TryValidateCompleteTarArchive(src, null, out complete, allowV7: true) &&
+              (source == null || completeLength == src.Length);
+        if (!valid) return false;
+        result = new ContentTypeDetectionResult {
+            Extension = "tar", MimeType = "application/x-tar", Confidence = "Medium",
+            Reason = complete ? "tar:v7-checksummed-headers" : "tar:v7-sampled-headers"
+        };
+        return true;
     }
 
     internal static bool TryMatchIso(Stream fs, out ContentTypeDetectionResult? result) {

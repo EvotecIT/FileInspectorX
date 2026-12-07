@@ -395,7 +395,16 @@ internal static partial class Signatures
     private static bool FinalizeResult(ref ContentTypeDetectionResult? result, in TextContext ctx)
     {
         if (result == null) return false;
+        if (result.Extension == "txt" && ctx.Head.Length > 0 && ctx.Head[0] != (byte)'<')
+        {
+            int declaration = ctx.Head.IndexOf("\n<?xml"u8);
+            if (declaration >= 0 && HasXmlDeclaration(ctx.Head.Slice(declaration + 1)))
+                result.ReasonDetails = EmbeddedXmlDeclaration;
+        }
         result = AttachAlternatives(result, ctx.Head, ctx.HeadStr, ctx.HeadLower, ctx.Decl);
         return true;
     }
+
+    internal const string EmbeddedXmlDeclaration = "text:embedded-xml-declaration";
+    internal const string PipeAssignmentList = "text:pipe-assignment-list";
 }

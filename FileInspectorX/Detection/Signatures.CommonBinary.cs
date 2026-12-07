@@ -504,6 +504,10 @@ internal static partial class Signatures
     internal static bool TryMatchPdf(ReadOnlySpan<byte> src, out ContentTypeDetectionResult? result)
     {
         result = null;
+        int start = 0;
+        int prefixLimit = Math.Min(32, src.Length);
+        while (start < prefixLimit && src[start] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') start++;
+        src = src.Slice(start);
         if (src.Length < 8 || !src.Slice(0, 5).SequenceEqual("%PDF-"u8)) return false;
         if (src[5] is < (byte)'1' or > (byte)'2' || src[6] != (byte)'.' || src[7] is < (byte)'0' or > (byte)'9') return false;
         result = BinaryResult("pdf", "application/pdf", "pdf:header");
