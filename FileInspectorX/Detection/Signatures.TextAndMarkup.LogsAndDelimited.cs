@@ -117,19 +117,21 @@ internal static partial class Signatures
             }
         }
 
-        int commas1 = Count(line1, (byte)','); int commas2 = Count(line2, (byte)',');
-        int semis1 = Count(line1, (byte)';'); int semis2 = Count(line2, (byte)';');
-        int pipes1 = Count(line1, (byte)'|'); int pipes2 = Count(line2, (byte)'|');
-        int tabs1 = Count(line1, (byte)'\t'); int tabs2 = Count(line2, (byte)'\t');
         if (!logCues && !scriptCues)
         {
+            var record1 = TakeDelimitedRecord(head, out var remainingRecords);
+            var record2 = TakeDelimitedRecord(remainingRecords, out _);
+            int commas1 = CountUnquoted(record1, (byte)','); int commas2 = CountUnquoted(record2, (byte)',');
+            int semis1 = CountUnquoted(record1, (byte)';'); int semis2 = CountUnquoted(record2, (byte)';');
+            int pipes1 = CountUnquoted(record1, (byte)'|'); int pipes2 = CountUnquoted(record2, (byte)'|');
+            int tabs1 = CountUnquoted(record1, (byte)'\t'); int tabs2 = CountUnquoted(record2, (byte)'\t');
             if ((commas1 >= 1 && commas2 >= 1 && Math.Abs(commas1 - commas2) <= 2) || (semis1 >= 1 && semis2 >= 1 && Math.Abs(semis1 - semis2) <= 2) || (pipes1 >= 1 && pipes2 >= 1 && Math.Abs(pipes1 - pipes2) <= 2)) { result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = "csv:delimiter-repeat-2lines" }; return true; }
             if (tabs1 >= 1 && tabs2 >= 1 && Math.Abs(tabs1 - tabs2) <= 2) { result = new ContentTypeDetectionResult { Extension = "tsv", MimeType = "text/tab-separated-values", Confidence = "Low", Reason = "text:tsv", ReasonDetails = "tsv:tabs-2lines" }; return true; }
-            if (line2.Length == 0 || (line2.Length == 0 && rest.Length == 0))
+            if (record2.IsEmpty)
             {
-                if (commas1 >= 2 && LooksLikeSingleLineDelimitedRecord(line1, (byte)',')) { result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = "csv:single-line" }; return true; }
-                if (semis1 >= 2 && LooksLikeSingleLineDelimitedRecord(line1, (byte)';')) { result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = "csv:single-line" }; return true; }
-                if (tabs1 >= 2 && LooksLikeSingleLineDelimitedRecord(line1, (byte)'\t')) { result = new ContentTypeDetectionResult { Extension = "tsv", MimeType = "text/tab-separated-values", Confidence = "Low", Reason = "text:tsv", ReasonDetails = "tsv:single-line" }; return true; }
+                if (commas1 >= 2 && LooksLikeSingleLineDelimitedRecord(record1, (byte)',')) { result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = "csv:single-line" }; return true; }
+                if (semis1 >= 2 && LooksLikeSingleLineDelimitedRecord(record1, (byte)';')) { result = new ContentTypeDetectionResult { Extension = "csv", MimeType = "text/csv", Confidence = "Low", Reason = "text:csv", ReasonDetails = "csv:single-line" }; return true; }
+                if (tabs1 >= 2 && LooksLikeSingleLineDelimitedRecord(record1, (byte)'\t')) { result = new ContentTypeDetectionResult { Extension = "tsv", MimeType = "text/tab-separated-values", Confidence = "Low", Reason = "text:tsv", ReasonDetails = "tsv:single-line" }; return true; }
             }
         }
 

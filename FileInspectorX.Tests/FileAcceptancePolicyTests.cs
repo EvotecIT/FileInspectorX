@@ -87,6 +87,26 @@ public sealed class FileAcceptancePolicyTests
     }
 
     [Fact]
+    public void XmlCharacterLimitDoesNotCountUtf16BytesAsCharacters()
+    {
+        const string fileName = "rule.xml";
+        string xml = "<rule>" + new string('x', 5_000_000) + "</rule>";
+        byte[] bytes = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(xml)).ToArray();
+        var options = new FileInspector.DetectionOptions
+        {
+            IncludePermissions = false,
+            IncludeAuthenticode = false,
+            IncludeShellProperties = false,
+            Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = bytes.Length }
+        };
+
+        var result = FileInspector.Inspect(bytes, options, fileName);
+
+        Assert.Equal(StructuredValidationOutcome.Passed, result.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, fileName).Decision);
+    }
+
+    [Fact]
     public void InvalidUtf8CannotBecomeValidXmlThroughReplacementCharacters()
     {
         const string fileName = "rule.xml";
@@ -110,6 +130,132 @@ public sealed class FileAcceptancePolicyTests
             Assert.Equal(StructuredValidationOutcome.Passed, FileInspector.Detect(path)?.StructuredValidation);
         }
         finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("log", "2026-12-07 11:36:31 [INF] event key=ABCD owner=CAFE status=DEAD", "log")]
+    [InlineData("txt", "The literal directory values CN=ABC and DC=CB and OU=Data were recorded.", "txt")]
+    [InlineData("csv", "Host,\"CN=ABC01,OU=Data,DC=AB,DC=Corp\",\"CN=ABC1,DC=Corp\"", "csv")]
+    public void LiteralEqualsInRecordsDoNotMakeTheWholeFileQuotedPrintable(string extension, string line, string expected)
+    {
+        string file = "export." + extension;
+        string text = (extension == "csv" ? "Name,Subject,Issuer\n" : "") + string.Concat(Enumerable.Repeat(line + "\n", 12));
+        var result = Inspect(text, file);
+        Assert.Equal(expected, result.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Theory]
+    [InlineData("\"ready\"")]
+    [InlineData("6")]
+    [InlineData("-42.25e2")]
+    [InlineData("true")]
+    [InlineData("null")]
+    public void ADeclaredJsonDocumentCanContainOneScalar(string json)
+    {
+        const string file = "value.json";
+        var result = Inspect(json, file);
+        Assert.Equal("json", result.Detection?.Extension);
+        Assert.Equal(StructuredValidationOutcome.Passed, result.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Theory]
+    [InlineData("{\"value\":1}\n", true)]
+    [InlineData("{\"value\":1}\n{\"value\":2}\n", true)]
+    [InlineData("{\"value\":1}\ntrue\n", true)]
+    [InlineData("{\"value\":::1}\n{\"value\":::2}\n", false)]
+    [InlineData("{\"value\":1}\n{\"value\":2}\ntrailing log text\n", false)]
+    public void JsonLinesRequiresEveryRecordToBeValid(string text, bool valid)
+    {
+        const string file = "events.jsonl";
+        var result = Inspect(text, file);
+        var verdict = FileInspector.EvaluateAcceptance(result, file);
+        Assert.Equal(valid ? FileAcceptanceDecision.Accepted : FileAcceptanceDecision.Rejected, verdict.Decision);
+        if (valid)
+        {
+            Assert.Equal("ndjson", result.Detection?.Extension);
+            Assert.Equal(StructuredValidationOutcome.Passed, result.Detection?.StructuredValidation);
+        }
+    }
+
+    [Theory]
+    [InlineData("data.json", "{\"value\":\"?\"}")]
+    [InlineData("data.jsonl", "{\"value\":\"first\"}\n{\"value\":\"?\"}\n")]
+    public void InvalidUtf8FailsStructuredJsonValidation(string file, string text)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        bytes[Array.IndexOf(bytes, (byte)'?')] = 0xff;
+        var result = FileInspector.Inspect(bytes,
+            new() { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false }, file);
+        Assert.Equal(StructuredValidationOutcome.Failed, result.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Rejected, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void JsonLinesReadLimitIsReportedBeforeDecodingAPartialCharacter(bool disabledBudget)
+    {
+        const string file = "events.jsonl";
+        const string prefix = "{\"value\":1}\n{\"value\":2}\n{\"value\":\"";
+        int budget = disabledBudget ? 0 : Encoding.UTF8.GetByteCount(prefix) + 1;
+        var settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = budget };
+        var bytes = Encoding.UTF8.GetBytes(prefix + "ń\"}\n");
+        var result = FileInspector.Inspect(bytes,
+            new() { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false, Settings = settings }, file);
+        Assert.Equal("ndjson", result.Detection?.Extension);
+        Assert.Equal(StructuredValidationOutcome.Skipped, result.Detection?.StructuredValidation);
+        Assert.NotEqual(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Fact]
+    public void QuotedPrintableWithSeparateEncodedEqualsRemainsRecognized()
+    {
+        var result = Inspect("a=3Db=3Dc=3Dd=3De=3Df=3Dg", "payload.txt");
+        Assert.Equal("qp", result.Detection?.Extension);
+        Assert.Equal("quoted-printable", result.EncodedKind);
+    }
+
+    [Fact]
+    public void DelimitersInMultilineQuotedFieldsDoNotSplitCsvRecords()
+    {
+        const string file = "report.csv";
+        var result = Inspect("name,\"first, line\nsecond\",value\nother,\"third, line\nfourth\",value\n", file);
+        Assert.Equal("csv", result.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
+    }
+
+    [Theory]
+    [InlineData("false true")]
+    [InlineData("١٢")]
+    [InlineData("001")]
+    [InlineData("\"broken")]
+    public void AJsonNameDoesNotMakeInvalidScalarsAcceptable(string text) =>
+        Assert.NotEqual(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(Inspect(text, "value.json"), "value.json").Decision);
+
+    [Fact]
+    public void StructuredDocumentsCanContainLongEncodedLookingValues()
+    {
+        string opaque = Convert.ToBase64String(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("reference data. ", 80))));
+        const string jsonFile = "data.json";
+        var json = Inspect("{\"data\":\"" + opaque + "\"}", jsonFile);
+        Assert.Equal("json", json.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(json, jsonFile).Decision);
+
+        const string xmlFile = "data.xml";
+        var xml = Inspect("<data>" + new string('A', 5000) + "</data>", xmlFile);
+        Assert.Equal("xml", xml.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(xml, xmlFile).Decision);
+    }
+
+    [Fact]
+    public void AMarkdownHeadingAndListDoNotBecomeYaml()
+    {
+        const string file = "readme.md";
+        var analysis = Inspect("# Operations\n\n- First item\n- Second item\n", file);
+        Assert.Equal("md", analysis.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, file).Decision);
     }
 
     [Fact]

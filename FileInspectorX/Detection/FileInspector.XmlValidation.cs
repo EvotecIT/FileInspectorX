@@ -4,6 +4,8 @@ namespace FileInspectorX;
 
 public static partial class FileInspector
 {
+    private const int XmlValidationCharacterLimit = 10_000_000;
+
     // Full validation differs from the signature scorer's quick XML-root probe.
     private static StructuredValidationOutcome ValidateXmlWellFormed(string xml, out string? issue)
     {
@@ -12,6 +14,11 @@ public static partial class FileInspector
             issue = "xml:validation-error";
             return StructuredValidationOutcome.Failed;
         }
+        if (xml.Length > XmlValidationCharacterLimit)
+        {
+            issue = "xml:validation-size-limit";
+            return StructuredValidationOutcome.Skipped;
+        }
         return ValidateXmlWellFormed(settings => XmlReader.Create(new StringReader(xml), settings), xml.Length, out issue);
     }
 
@@ -19,14 +26,11 @@ public static partial class FileInspector
         bool genericXmlOnly = false)
     {
         issue = "xml:validation-error";
-        const int maxCharacters = 10_000_000;
-        if (sampleLength > maxCharacters)
-        { issue = "xml:validation-size-limit"; return StructuredValidationOutcome.Skipped; }
         try
         {
             var settings = new XmlReaderSettings {
                 DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
-                MaxCharactersInDocument = Math.Min(maxCharacters, Math.Max(1024L, (long)sampleLength * 4L)),
+                MaxCharactersInDocument = Math.Min(XmlValidationCharacterLimit, Math.Max(1024L, (long)sampleLength * 4L)),
                 MaxCharactersFromEntities = 1024
             };
             long timeoutTicks = TimeoutHelpers.GetTimeoutTicks(Math.Max(0, OperationSettings.XmlWellFormednessTimeoutMs));

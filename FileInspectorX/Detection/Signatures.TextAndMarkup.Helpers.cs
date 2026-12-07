@@ -29,6 +29,33 @@ internal static partial class Signatures
     }
 
     private static int Count(ReadOnlySpan<byte> l, byte ch) { int c = 0; for (int i = 0; i < l.Length; i++) if (l[i] == ch) c++; return c; }
+    private static int CountUnquoted(ReadOnlySpan<byte> line, byte delimiter)
+    {
+        int count = 0;
+        bool quoted = false;
+        foreach (byte value in line)
+        {
+            if (value == (byte)'"') quoted = !quoted;
+            else if (!quoted && value == delimiter) count++;
+        }
+        return count;
+    }
+
+    private static ReadOnlySpan<byte> TakeDelimitedRecord(ReadOnlySpan<byte> sample, out ReadOnlySpan<byte> rest)
+    {
+        bool quoted = false;
+        for (int i = 0; i < sample.Length; i++)
+        {
+            if (sample[i] == (byte)'"') quoted = !quoted;
+            else if (!quoted && sample[i] == (byte)'\n')
+            {
+                rest = sample.Slice(i + 1);
+                return sample.Slice(0, i);
+            }
+        }
+        rest = default;
+        return sample;
+    }
     private static bool IsDigit(byte b) => b >= (byte)'0' && b <= (byte)'9';
     private static bool HasXmlDeclaration(ReadOnlySpan<byte> head) =>
         head.Length > 5 && head.Slice(0, 5).SequenceEqual("<?xml"u8) &&
@@ -350,6 +377,10 @@ internal static partial class Signatures
             }
         }
     }
+
+    private static bool LooksLikeDeclaredMarkdownList(bool declaredMarkdown, int yamlKeys, string lowerText) =>
+        declaredMarkdown && yamlKeys == 0 &&
+        (lowerText.StartsWith("# ", StringComparison.Ordinal) || lowerText.Contains("\n# "));
 
     private static bool LooksYamlListItem(ReadOnlySpan<byte> l)
     {

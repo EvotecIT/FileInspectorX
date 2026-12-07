@@ -87,6 +87,13 @@ internal static partial class Signatures
             if (!TryPrepareTextContext(src, declaredExtension, ref transcodeBytes, ref transcodeChars, out var ctx))
                 return false;
 
+            // A one-digit JSON document is shorter than the ordinary plain-text signature.
+            if (ctx.Head.Length == 1 && IsDigit(ctx.Head[0]) && ctx.Decl is ("json" or "jsonl" or "ndjson"))
+            {
+                result = new ContentTypeDetectionResult { Extension = "txt", MimeType = "text/plain", Confidence = "Low", Reason = "text:plain" };
+                return FinalizeResult(ref result, in ctx);
+            }
+
             if (TryDetectRtf(in ctx, out result))
                 return FinalizeResult(ref result, in ctx);
 

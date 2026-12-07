@@ -5,7 +5,7 @@ namespace FileInspectorX;
 /// </summary>
 internal static class JsonStructureValidator
 {
-    internal static bool TryValidate(string s, int byteCount, out bool skipped)
+    internal static bool TryValidate(string s, int byteCount, out bool skipped, bool allowScalar = false, bool newlineDelimited = false)
     {
         skipped = false;
         if (string.IsNullOrWhiteSpace(s)) return false;
@@ -31,7 +31,9 @@ internal static class JsonStructureValidator
         int timeoutMs = OperationSettings.JsonStructuralValidationTimeoutMs;
         long timeoutTicks = TimeoutHelpers.GetTimeoutTicks(timeoutMs);
         System.Diagnostics.Stopwatch? sw = timeoutTicks > 0 ? System.Diagnostics.Stopwatch.StartNew() : null;
-        bool ok = TryValidateCore(s, sw, timeoutTicks, out bool timedOut);
+        bool ok = newlineDelimited
+            ? TryValidateLines(s, sw, timeoutTicks, out bool timedOut)
+            : TryValidateCore(s, sw, timeoutTicks, out timedOut, allowScalar);
         if (timedOut)
         {
             skipped = true;
@@ -44,15 +46,35 @@ internal static class JsonStructureValidator
         return ok;
     }
 
+    private static bool TryValidateLines(string text, System.Diagnostics.Stopwatch? timer, long timeoutTicks, out bool timedOut)
+    {
+        timedOut = false;
+        using var lines = new StringReader(text);
+        bool hasRecord = false;
+        while (lines.ReadLine() is { } line)
+        {
+            InspectionOperation.CheckCancellation();
+            if (TimeoutHelpers.IsExpired(timer, timeoutTicks))
+            {
+                timedOut = true;
+                return false;
+            }
+            if (line.Trim(' ', '\t').Length == 0) continue;
+            if (!TryValidateCore(line, timer, timeoutTicks, out timedOut, allowScalar: true)) return false;
+            hasRecord = true;
+        }
+        return hasRecord;
+    }
+
     internal static bool TryValidateCoreForTest(string s, System.Diagnostics.Stopwatch? sw, long timeoutTicks, out bool timedOut)
         => TryValidateCore(s, sw, timeoutTicks, out timedOut);
 
-    private static bool TryValidateCore(string s, System.Diagnostics.Stopwatch? sw, long timeoutTicks, out bool timedOut)
+    private static bool TryValidateCore(string s, System.Diagnostics.Stopwatch? sw, long timeoutTicks, out bool timedOut, bool allowScalar = false)
     {
         timedOut = false;
-        string text = s.Trim();
-        if (text.Length < 2) return false;
-        if (text[0] != '{' && text[0] != '[') return false;
+        string text = s.Trim(' ', '\t', '\r', '\n');
+        if (text.Length == 0) return false;
+        if (!allowScalar && text[0] != '{' && text[0] != '[') return false;
 
         int i = 0;
         SkipWhitespace(ref i, text, sw, timeoutTicks, ref timedOut);
@@ -215,31 +237,33 @@ internal static class JsonStructureValidator
         if (text[i] == '0')
         {
             i++;
-            if (i < text.Length && char.IsDigit(text[i])) return false;
+            if (i < text.Length && IsDigit(text[i])) return false;
         }
         else
         {
-            if (!char.IsDigit(text[i])) return false;
-            while (i < text.Length && char.IsDigit(text[i])) i++;
+            if (!IsDigit(text[i])) return false;
+            while (i < text.Length && IsDigit(text[i])) i++;
         }
 
         if (i < text.Length && text[i] == '.')
         {
             i++;
-            if (i >= text.Length || !char.IsDigit(text[i])) return false;
-            while (i < text.Length && char.IsDigit(text[i])) i++;
+            if (i >= text.Length || !IsDigit(text[i])) return false;
+            while (i < text.Length && IsDigit(text[i])) i++;
         }
 
         if (i < text.Length && (text[i] == 'e' || text[i] == 'E'))
         {
             i++;
             if (i < text.Length && (text[i] == '+' || text[i] == '-')) i++;
-            if (i >= text.Length || !char.IsDigit(text[i])) return false;
-            while (i < text.Length && char.IsDigit(text[i])) i++;
+            if (i >= text.Length || !IsDigit(text[i])) return false;
+            while (i < text.Length && IsDigit(text[i])) i++;
         }
 
         return i > start;
     }
+
+    private static bool IsDigit(char value) => value is >= '0' and <= '9';
 
     private static bool ConsumeLiteral(ref int i, string text, string literal)
     {

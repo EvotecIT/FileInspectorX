@@ -109,16 +109,23 @@ public static partial class FileInspector
 
         var ext = (det.Extension ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
         if (string.IsNullOrEmpty(ext)) return;
-        if (ext == "xml" && det.StructuredValidation == StructuredValidationOutcome.Passed) return;
-        // A declared XML filename can disambiguate generic plain text only after parsing the entire document.
+        // A name can disambiguate generic text or weak encoding guesses only after complete structural validation.
         // Format-specific matches stay in charge of their own content.
-        bool tryXmlWithoutDeclaration = ext == "txt" && !det.IsDangerous &&
-            string.Equals(declaredExtension?.Trim().TrimStart('.'), "xml", StringComparison.OrdinalIgnoreCase);
+        string? declared = declaredExtension?.Trim().TrimStart('.').ToLowerInvariant();
+        bool canRefine = !det.IsDangerous && ext is ("txt" or "qp" or "hex" or "b64");
+        bool tryXmlWithoutDeclaration = canRefine && declared == "xml";
+        bool tryDeclaredJson = canRefine && declared == "json";
+        bool tryDeclaredLines = (canRefine || ext == "json") && declared is ("jsonl" or "ndjson");
+        bool jsonLines = ext == "ndjson" || tryDeclaredLines;
+        bool knownJson = ext is "json" or "ndjson";
+        bool validateJson = knownJson || tryDeclaredJson || jsonLines;
+        if (!tryDeclaredLines && ext is ("xml" or "json" or "ndjson") && det.StructuredValidation == StructuredValidationOutcome.Passed)
+            return;
         if (ext == "admx" || ext == "adml")
         {
             if (skipAdmxAdml) return;
         }
-        else if (ext != "json" && ext != "xml" && !tryXmlWithoutDeclaration)
+        else if (ext != "json" && ext != "xml" && !tryXmlWithoutDeclaration && !tryDeclaredJson && !jsonLines)
         {
             return;
         }
@@ -126,12 +133,20 @@ public static partial class FileInspector
         const long MaxStructuredValidationBytes = 100L * 1024L * 1024L;
         using var timing = InspectionOperation.Current?.Measure(InspectionStage.StructuredValidation);
         long budget = OperationSettings.DetectionReadBudgetBytes;
-        if (budget <= 0) return;
+        if (budget <= 0)
+        {
+            if (knownJson) MarkJsonValidationSkipped(det, "json:validation-size-limit");
+            return;
+        }
         if (budget > MaxStructuredValidationBytes) budget = MaxStructuredValidationBytes;
 
         long len = -1;
         try { len = stream.Length; } catch { len = -1; }
-        if (tryXmlWithoutDeclaration && (len <= 0 || len > budget)) return;
+        if ((tryXmlWithoutDeclaration || tryDeclaredJson || tryDeclaredLines) && (len <= 0 || len > budget))
+        {
+            if (knownJson) MarkJsonValidationSkipped(det, "json:validation-size-limit");
+            return;
+        }
         long readBytes = budget;
         bool budgetLimited = len > 0 && len > budget;
         if (len > 0) readBytes = Math.Min(len, budget);
@@ -156,8 +171,13 @@ public static partial class FileInspector
             try { stream.Seek(pos, SeekOrigin.Begin); } catch { /* ignore */ }
         }
 
-        if (n <= 0) return;
         bool complete = len > 0 && n >= len;
+        if (validateJson && !complete)
+        {
+            if (knownJson) MarkJsonValidationSkipped(det, budgetLimited ? "json:validation-size-limit" : "json:validation-incomplete");
+            return;
+        }
+        if (n <= 0) return;
 
         if (tryXmlWithoutDeclaration)
         {
@@ -165,54 +185,50 @@ public static partial class FileInspector
             using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
             if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true) != StructuredValidationOutcome.Passed)
                 return;
-            det.Extension = "xml";
-            det.MimeType = "application/xml";
-            det.Confidence = "Medium";
-            det.Reason = "text:xml";
-            det.Score = ScoreFromConfidence(det.Confidence);
-            det.ValidationStatus = "passed";
-            det.ValidationIssues = Array.Empty<string>();
-            det.Candidates = new[] { CreateCandidate(det) }.Concat(det.Candidates ?? Array.Empty<ContentTypeDetectionCandidate>()).ToArray();
+            ApplyValidatedTextType(det, "xml");
             return;
         }
 
-        string sample = DecodeTextSample(buffer, n);
+        string sample;
+        try { sample = DecodeTextSample(buffer, n, strict: validateJson); }
+        catch (DecoderFallbackException)
+        {
+            if (knownJson)
+            {
+                det.ValidationStatus = "failed";
+                det.ValidationIssues = new[] { "json:invalid-encoding" };
+            }
+            return;
+        }
         if (string.IsNullOrWhiteSpace(sample)) return;
 
-        if (ext == "json")
+        if (validateJson)
         {
-            bool looksComplete = complete || LooksLikeCompleteJson(sample);
-            if (!looksComplete)
+            bool jsonValid = JsonStructureValidator.TryValidate(sample, n, out bool jsonSkipped, allowScalar: tryDeclaredJson, newlineDelimited: jsonLines);
+            if (tryDeclaredJson || tryDeclaredLines)
             {
-                if (budgetLimited && string.IsNullOrEmpty(det.ValidationStatus))
-                {
-                    det.ValidationStatus = "skipped";
-                    det.ValidationIssues = new[] { "json:validation-size-limit" };
-                }
-                return;
+                if (!jsonValid) return;
+                ApplyValidatedTextType(det, jsonLines ? "ndjson" : "json");
             }
-            bool jsonValid = JsonStructureValidator.TryValidate(sample, n, out bool jsonSkipped);
             if (!jsonValid)
             {
                 if (jsonSkipped)
                 {
-                    if (string.IsNullOrEmpty(det.ValidationStatus))
-                    {
-                        det.ValidationStatus = "skipped";
-                        det.ValidationIssues = new[] { OperationSettings.JsonStructuralValidationEnabled ? "json:validation-limit" : "json:validation-disabled" };
-                    }
+                    MarkJsonValidationSkipped(det, OperationSettings.JsonStructuralValidationEnabled ? "json:validation-limit" : "json:validation-disabled");
                     return;
                 }
                 det.Confidence = "Low";
-                det.Reason = AppendReason(det.Reason, "json:validation-error");
+                const string error = "json:validation-error";
+                if (det.Reason?.IndexOf(error, StringComparison.Ordinal) is null or < 0)
+                    det.Reason = AppendReason(det.Reason, error);
                 det.ValidationStatus = "failed";
                 if (det.Score.HasValue) det.Score = ScoreFromConfidence(det.Confidence);
             }
             else
             {
-                det.ValidationStatus = budgetLimited ? "skipped" : "passed";
-                det.ValidationIssues = budgetLimited ? new[] { "json:validation-size-limit" } : Array.Empty<string>();
-                if (complete && Signatures.TryGetGltfAssetVersion(Encoding.UTF8.GetBytes(sample), out var version))
+                det.ValidationStatus = "passed";
+                det.ValidationIssues = Array.Empty<string>();
+                if (!jsonLines && Signatures.TryGetGltfAssetVersion(Encoding.UTF8.GetBytes(sample), out var version))
                 {
                     det.Extension = "gltf";
                     det.MimeType = "model/gltf+json";
@@ -261,7 +277,26 @@ public static partial class FileInspector
         }
     }
 
-    private static string DecodeTextSample(byte[] buffer, int count)
+    private static void MarkJsonValidationSkipped(ContentTypeDetectionResult det, string reason)
+    {
+        det.ValidationStatus = "skipped";
+        det.ValidationIssues = new[] { reason };
+    }
+
+    private static void ApplyValidatedTextType(ContentTypeDetectionResult det, string extension)
+    {
+        det.Extension = extension;
+        det.MimeType = extension == "ndjson" ? "application/x-ndjson" : "application/" + extension;
+        det.Confidence = "Medium";
+        det.Reason = "text:" + extension;
+        det.ReasonDetails = null;
+        det.Score = ScoreFromConfidence(det.Confidence);
+        det.ValidationStatus = "passed";
+        det.ValidationIssues = Array.Empty<string>();
+        det.Candidates = new[] { CreateCandidate(det) }.Concat(det.Candidates ?? Array.Empty<ContentTypeDetectionCandidate>()).ToArray();
+    }
+
+    private static string DecodeTextSample(byte[] buffer, int count, bool strict = false)
     {
         if (buffer == null || count <= 0) return string.Empty;
         int bomSkip = 0;
@@ -315,6 +350,8 @@ public static partial class FileInspector
         if (bomSkip >= count) return string.Empty;
         int len = count - bomSkip;
         if (len == 0) return string.Empty;
+        if (strict)
+            enc = Encoding.GetEncoding(enc.CodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
         return enc.GetString(buffer, bomSkip, len);
     }
 
@@ -324,16 +361,6 @@ public static partial class FileInspector
         if (string.Equals(confidence, "Medium", StringComparison.OrdinalIgnoreCase)) return 70;
         if (string.Equals(confidence, "Low", StringComparison.OrdinalIgnoreCase)) return 50;
         return 40;
-    }
-
-    private static bool LooksLikeCompleteJson(string s)
-    {
-        if (string.IsNullOrWhiteSpace(s)) return false;
-        var t = s.Trim();
-        if (t.Length < 2) return false;
-        char first = t[0];
-        char last = t[t.Length - 1];
-        return (first == '{' || first == '[') && (last == '}' || last == ']');
     }
 
     private static bool LooksLikeCompleteXml(string s, string? rootName)

@@ -208,7 +208,8 @@ internal static partial class Signatures
                     return true;
                 }
             }
-            else if ((yamlKeys >= 2 || yamlLists >= 2) && allowYaml && !winLogLike && !headerStyleBlock)
+            else if ((yamlKeys >= 2 || yamlLists >= 2) && allowYaml && !winLogLike && !headerStyleBlock &&
+                !LooksLikeDeclaredMarkdownList(declaredMd, yamlKeys, headLower))
             {
                 var details = yamlKeys >= 1 ? $"yaml:key-lines={yamlKeys}" : $"yaml:list-lines={yamlLists}";
                 result = new ContentTypeDetectionResult { Extension = "yml", MimeType = "application/x-yaml", Confidence = "Low", Reason = "text:yaml-keys", ReasonDetails = details };
