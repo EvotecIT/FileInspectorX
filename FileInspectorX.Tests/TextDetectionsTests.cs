@@ -21,8 +21,7 @@ public class TextDetectionsTests {
     {
         const string email = "X-Delivery-Note: accepted;\r\n\tquery=finished\r\n" +
                              "From: sender@example.invalid\r\nTo: recipient@example.invalid\r\n" +
-                             "Date: Tue, 7 Apr 2032 13:08:05 +0000\r\nMIME-Version: 1.0\r\n" +
-                             "Content-Type: text/plain\r\n\r\n" +
+                             "Date: Wed, 7 Apr 2032 13:08:05 +0000\r\n\r\n" +
                              "[schedule.daily]\r\ntime = 13:08:05\r\n";
 
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(email), declaredExtension: "txt");
@@ -32,11 +31,11 @@ public class TextDetectionsTests {
         Assert.Equal("message/rfc822", result.MimeType);
     }
 
-    [Fact]
-    public void RoutingSettingsWithFromAndToKeysDetectAsYaml()
+    [Theory]
+    [InlineData("From: lobby\nTo: warehouse\n\nschedule: daily\nenabled: true\n")]
+    [InlineData("from: scheduler@example.invalid\nto: operations@example.invalid\ndate: 2034-06-11\n\nenabled: true\n")]
+    public void RoutingSettingsWithFromAndToKeysDetectAsYaml(string yaml)
     {
-        const string yaml = "From: lobby\nTo: warehouse\n\nschedule: daily\nenabled: true\n";
-
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(yaml), declaredExtension: "txt");
 
         Assert.NotNull(result);
@@ -47,6 +46,7 @@ public class TextDetectionsTests {
     [Theory]
     [InlineData("<HTML><HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY></HTML>")]
     [InlineData("\r\n <HEAD><TITLE>Status</TITLE></HEAD><BODY><SCRIPT>function update() { window.alert('ready'); }</SCRIPT></BODY>")]
+    [InlineData("<!-- generated > archived -->\n<!-- overview -->\n<!DOCTYPE html>\n<title>Report</title><p>Finished</p><script>window.alert('finished');</script>")]
     public void LegacyHtmlWithInlineScriptKeepsHtmlAsTheDocumentType(string html)
     {
         var result = FileInspector.Detect(System.Text.Encoding.UTF8.GetBytes(html), declaredExtension: "txt");

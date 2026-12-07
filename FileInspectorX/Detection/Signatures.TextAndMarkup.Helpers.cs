@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace FileInspectorX;
 
 internal static partial class Signatures
@@ -332,6 +334,13 @@ internal static partial class Signatures
             char next = s[lt + 1];
             if (next == '?' || next == '!')
             {
+                if (s.AsSpan(lt).StartsWith("<!--".AsSpan(), StringComparison.Ordinal))
+                {
+                    int commentEnd = s.IndexOf("-->", lt + 4, StringComparison.Ordinal);
+                    if (commentEnd < 0) return null;
+                    i = commentEnd + 3;
+                    continue;
+                }
                 int gt = s.IndexOf('>', lt + 2);
                 if (gt < 0) return null;
                 i = gt + 1;
@@ -349,27 +358,34 @@ internal static partial class Signatures
 
     private static bool LooksLikeHtmlDocument(string lower, string? root)
     {
-        var start = lower.TrimStart();
+        var start = lower.AsSpan().TrimStart();
+        while (start.StartsWith("<!--".AsSpan(), StringComparison.Ordinal))
+        {
+            int commentEnd = start.Slice(4).IndexOf("-->".AsSpan());
+            if (commentEnd < 0) return false;
+            start = start.Slice(commentEnd + 7).TrimStart();
+        }
+
         const string doctype = "<!doctype html";
-        if (start.StartsWith(doctype, StringComparison.Ordinal) &&
+        if (start.StartsWith(doctype.AsSpan(), StringComparison.Ordinal) &&
             start.Length > doctype.Length && IsTagNameBoundary(start[doctype.Length]))
             return true;
 
         if (string.Equals(root, "html", StringComparison.OrdinalIgnoreCase))
-            return HasOpeningHtmlTag(lower, "<html");
+            return HasOpeningHtmlTag(start, "<html");
 
         // HTML permits an omitted html start tag. Require evidence inside the head
         // before treating a root named head as HTML.
         return string.Equals(root, "head", StringComparison.OrdinalIgnoreCase) &&
-               HasOpeningHtmlTag(lower, "<head") && lower.Contains("</head>") &&
-               (HasOpeningHtmlTag(lower, "<title") || HasOpeningHtmlTag(lower, "<meta") || HasOpeningHtmlTag(lower, "<link"));
+               HasOpeningHtmlTag(start, "<head") && start.IndexOf("</head>".AsSpan()) >= 0 &&
+               (HasOpeningHtmlTag(start, "<title") || HasOpeningHtmlTag(start, "<meta") || HasOpeningHtmlTag(start, "<link"));
     }
 
     private static bool IsTagNameBoundary(char value) => value is '>' or ' ' or '\t' or '\r' or '\n' or '\f';
 
-    private static bool HasOpeningHtmlTag(string lower, string startTag)
+    private static bool HasOpeningHtmlTag(ReadOnlySpan<char> lower, string startTag)
     {
-        int index = lower.IndexOf(startTag, StringComparison.Ordinal);
+        int index = lower.IndexOf(startTag.AsSpan(), StringComparison.Ordinal);
         if (index < 0) return false;
         int end = index + startTag.Length;
         return end < lower.Length && IsTagNameBoundary(lower[end]);
@@ -604,12 +620,19 @@ internal static partial class Signatures
                 StartsWithToken(token, "Dec"));
     }
 
+    private static readonly string[] MailDateFormats =
+    {
+        "ddd, d MMM yyyy HH:mm:ss zzz", "d MMM yyyy HH:mm:ss zzz",
+        "ddd, d MMM yyyy HH:mm zzz", "d MMM yyyy HH:mm zzz"
+    };
+
     private static bool LooksLikeEmailText(ReadOnlySpan<byte> head, out bool hasMailEnvelope)
     {
         hasMailEnvelope = false;
         int headerCount = 0;
         int identityHeaders = 0;
         bool hasMimeVersion = false;
+        bool hasMimeVersionValue = false;
         bool hasContentType = false;
         bool hasMailbox = false;
         bool hasDateOrId = false;
@@ -632,7 +655,7 @@ internal static partial class Signatures
             {
                 if (sawField)
                 {
-                    hasMailEnvelope = headerCount >= 3 && hasMailbox && (hasMimeVersion || hasDateOrId);
+                    hasMailEnvelope = headerCount >= 3 && hasMailbox && (hasDateOrId || (hasMimeVersionValue && hasContentType));
                     return hasMailEnvelope || (!extensionHeader && headerCount >= 2 &&
                         (identityHeaders >= 1 || (hasMimeVersion && hasContentType && headerCount >= 3)));
                 }
@@ -660,14 +683,32 @@ internal static partial class Signatures
             if (headerKind == 1)
             {
                 identityHeaders++;
-                hasDateOrId |= StartsWithToken(line, "Date:") || StartsWithToken(line, "Message-ID:");
+                if (!hasDateOrId)
+                {
+                    if (StartsWithToken(line, "Date:"))
+                        hasDateOrId = DateTimeOffset.TryParseExact(Utf8(TrimBytes(line.Slice(5))), MailDateFormats,
+                            CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _);
+                    else if (StartsWithToken(line, "Message-ID:"))
+                        hasDateOrId = LooksLikeMailMessageId(TrimBytes(line.Slice(11)));
+                }
                 hasMailbox |= (StartsWithToken(line, "From:") || StartsWithToken(line, "To:")) && line.IndexOf((byte)'@') > 0;
             }
-            if (headerKind == 2) hasMimeVersion = true;
+            if (headerKind == 2)
+            {
+                hasMimeVersion = true;
+                hasMimeVersionValue |= TrimBytes(line.Slice(13)).SequenceEqual("1.0"u8);
+            }
             if (headerKind == 3) hasContentType = true;
         }
 
         return false;
+    }
+
+    private static bool LooksLikeMailMessageId(ReadOnlySpan<byte> value)
+    {
+        int at = value.IndexOf((byte)'@');
+        return at > 1 && at < value.Length - 2 && value[0] == (byte)'<' && value[value.Length - 1] == (byte)'>' &&
+               value.IndexOf((byte)' ') < 0 && value.IndexOf((byte)'\t') < 0;
     }
 
     private static bool IsEmailFieldName(ReadOnlySpan<byte> name)
