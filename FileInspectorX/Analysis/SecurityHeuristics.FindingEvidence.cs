@@ -211,11 +211,11 @@ internal static partial class SecurityHeuristics
                 continue;
             }
 
-            var index = value.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            var index = IndexOfNeedle(value, needle, 0);
             while (index >= 0)
             {
                 count++;
-                index = value.IndexOf(needle, index + needle.Length, StringComparison.OrdinalIgnoreCase);
+                index = IndexOfNeedle(value, needle, index + NeedleLength(needle));
             }
         }
 
@@ -227,7 +227,7 @@ internal static partial class SecurityHeuristics
         foreach (var needle in needles)
         {
             if (!string.IsNullOrEmpty(needle) &&
-                value.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0)
+                IndexOfNeedle(value, needle, 0) < 0)
             {
                 return false;
             }

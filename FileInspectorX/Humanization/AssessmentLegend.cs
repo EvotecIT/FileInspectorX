@@ -145,6 +145,7 @@ public static class AssessmentLegend
 
         // Operational/tooling cues
         ["DotNet.StrongName"]         = new("DotNet.StrongName", ".NET strong name present", ".NET assembly carries a strong-name signature, which slightly lowers risk.", "DotNet", 0),
+        ["DotNet.PowerShellHost"]     = new("DotNet.PowerShellHost", "Hosts PowerShell", ".NET program runs PowerShell in-process; its embedded script is checked like a script file.", "DotNet", 40),
         ["DotNet.NoStrongName"]       = new("DotNet.NoStrongName", ".NET without strong name", ".NET assembly lacks a strong-name signature.", "DotNet", 15),
         ["Tool.Indicator"]            = new("Tool.Indicator", "Administrative tool indicator", "Content references a built-in administrative or dual-use tool name.", "Content", 25),
 

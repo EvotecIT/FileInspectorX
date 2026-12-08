@@ -928,9 +928,9 @@ public class AssessmentTests
         Assert.Equal(1, assessed.Codes.Count(c => c == "Script.SecurityToolTamper"));
         Assert.Equal(30, assessed.Factors["Script.AmsiBypass"]);
         Assert.Equal(35, assessed.Factors["Script.KeyloggingApi"]);
-        Assert.Equal(25, assessed.Factors["Script.Persistence"]);
-        Assert.Equal(35, assessed.Factors["Script.ShadowCopyDeletion"]);
-        Assert.Equal(35, assessed.Factors["Script.SecurityToolTamper"]);
+        Assert.Equal(32, assessed.Factors["Script.Persistence"]);
+        Assert.Equal(45, assessed.Factors["Script.ShadowCopyDeletion"]);
+        Assert.Equal(45, assessed.Factors["Script.SecurityToolTamper"]);
     }
 
     [Fact]
@@ -1191,8 +1191,9 @@ public class AssessmentTests
 
         var assessed = FileInspector.Assess(analysis);
 
-        Assert.Equal(16, assessed.Score);
-        Assert.Contains("Type.AmbiguousCandidates", assessed.Codes);
+        // A file already read as a script is not scored again for a harmless alternative.
+        Assert.Equal(8, assessed.Score);
+        Assert.DoesNotContain("Type.AmbiguousCandidates", assessed.Codes);
         Assert.Contains("Type.ValidationUncertain", assessed.Codes);
         Assert.Equal(8, assessed.Factors["Type.ValidationUncertain"]);
     }

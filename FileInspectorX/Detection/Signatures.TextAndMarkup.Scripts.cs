@@ -29,6 +29,14 @@ internal static partial class Signatures
     {
         result = null;
 
+        // A declared batch file with batch statements stays batch, even when it launches PowerShell
+        // or starts with a shell polyglot header (":; set -e" lines that cmd.exe skips as labels).
+        if ((decl is "bat" or "cmd") && LooksLikeBatchScript(headLower))
+        {
+            result = new ContentTypeDetectionResult { Extension = decl, MimeType = "text/x-batch", Confidence = "Medium", Reason = decl == "cmd" ? "text:cmd" : "text:bat", ReasonDetails = "bat:declared+echo|setlocal|goto|rem" };
+            return true;
+        }
+
         // PowerShell heuristic — includes pwsh/powershell shebang, cmdlet verb-noun/pipeline/attribute cues, and module/data hints
         {
             if (declaredMd) { /* allow markdown with fenced PS examples */ }

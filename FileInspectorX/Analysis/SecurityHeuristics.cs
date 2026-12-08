@@ -55,10 +55,10 @@ internal static partial class SecurityHeuristics
             if (lower.Contains("frombase64string(") || lower.Contains("encodedcommand") || lower.Contains("-enc ")) findings.Add("ps:encoded");
 
             // PS expression/eval style
-            if (ContainsAny(lower, new [] { "invoke-expression", "iex ", "iex\n", "iex\t" })) findings.Add("ps:iex");
+            if (ContainsAny(lower, new [] { "invoke-expression", "~iex" })) findings.Add("ps:iex");
 
             // PS web download
-            if (ContainsAny(lower, new [] { "invoke-webrequest", "invoke-restmethod", "downloadstring(", "new-object system.net.webclient" })) findings.Add("ps:web-dl");
+            if (ContainsAny(lower, WebDownloadTokens)) findings.Add("ps:web-dl");
 
             // PS reflection / add-type
             if (ContainsAny(lower, new [] { "add-type", "reflection.assembly", "[reflection.assembly]::load" })) findings.Add("ps:reflection");
@@ -70,10 +70,12 @@ internal static partial class SecurityHeuristics
             if (ContainsAny(lower, new [] { "subprocess.popen(", "os.system(" })) findings.Add("py:exec");
 
             // Ruby eval/exec
-            if (ContainsAny(lower, new [] { "eval(", "kernel.exec(", "open-uri" })) findings.Add("rb:eval");
+            if (ContainsAny(lower, new [] { "instance_eval(", "class_eval(", "module_eval(", "kernel.exec(", "open-uri" })) findings.Add("rb:eval");
+            // Plain eval is common in VBScript and JavaScript, so it counts as Ruby only in a Ruby file.
+            else if (declaredExt == "rb" && ContainsAny(lower, new [] { "~eval(", "~eval " })) findings.Add("rb:eval");
 
             // Lua exec/loadstring
-            if (ContainsAny(lower, new [] { "loadstring(", "os.execute(" })) findings.Add("lua:exec");
+            if (ContainsAny(lower, new [] { "~loadstring(", "_g.loadstring(", "os.execute(" })) findings.Add("lua:exec");
 
             // Batch/Generic: certutil decode
             if (ContainsAny(lower, new [] { "certutil -decode", "certutil.exe -decode" })) findings.Add("bat:certutil");
@@ -109,6 +111,15 @@ internal static partial class SecurityHeuristics
                 if (!findings.Contains(detail.Code, StringComparer.OrdinalIgnoreCase))
                     findings.Add(detail.Code);
             }
+
+            // Fetching content and starting it, possibly on different lines.
+            // Text, markup and data files describe commands (readmes, docs, feeds, reports); only scripts and embedded script text run them.
+            bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "markdown" or "txt" or "log" or "rtf" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
+            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower)))
+                findings.Add("script:download-execute");
+
+            if (WritesRegistryAutorun(source) && !findings.Contains("script:registry-run-key", StringComparer.OrdinalIgnoreCase))
+                findings.Add("script:registry-run-key");
 
             // Network paths and share mappings (UNC, net use, PSDrive)
             var uncShares = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -641,14 +652,100 @@ internal static partial class SecurityHeuristics
     }
 
     private static bool ContainsAny(string hay, IEnumerable<string> needles) {
-        foreach (var n in needles) if (hay.IndexOf(n, StringComparison.Ordinal) >= 0) return true;
+        foreach (var n in needles) if (IndexOfNeedle(hay, n, 0) >= 0) return true;
         return false;
     }
 
     private static bool ContainsAnyIgnoreCase(string hay, IEnumerable<string> needles) {
-        foreach (var n in needles) if (hay.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        foreach (var n in needles) if (IndexOfNeedle(hay, n, 0) >= 0) return true;
         return false;
     }
+
+    // A needle that starts with '~' is a whole word: "~iex" matches "| iex" at a line end but not "-iex" or "complex",
+    // and "~loadstring(" does not match inside "DownloadString(". Other needles match anywhere. Case is ignored.
+    internal static int IndexOfNeedle(string hay, string needle, int start)
+    {
+        if (string.IsNullOrEmpty(needle) || string.IsNullOrEmpty(hay)) return -1;
+        if (needle[0] != '~') return hay.IndexOf(needle, start, StringComparison.OrdinalIgnoreCase);
+        var word = needle.Substring(1);
+        if (word.Length == 0) return -1;
+        var index = hay.IndexOf(word, start, StringComparison.OrdinalIgnoreCase);
+        while (index >= 0)
+        {
+            bool leftOk = index == 0 || !IsWordChar(hay[index - 1]);
+            int end = index + word.Length;
+            bool rightOk = !IsWordChar(word[word.Length - 1]) || end >= hay.Length || !IsWordChar(hay[end]);
+            if (leftOk && rightOk) return index;
+            index = hay.IndexOf(word, index + 1, StringComparison.OrdinalIgnoreCase);
+        }
+        return -1;
+    }
+
+    internal static int NeedleLength(string needle) => needle.Length > 0 && needle[0] == '~' ? needle.Length - 1 : needle.Length;
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-' or '.' or '$';
+
+    // Shared with the rule catalog so both passes recognise the same download forms.
+    internal static readonly string[] WebDownloadTokens = { "invoke-webrequest", "invoke-restmethod", "downloadstring(", "downloadfile(", "downloaddata(", "net.webclient", "~iwr", "~irm" };
+
+    // Run and Exec launch programs only on a shell object; elsewhere (RegExp.exec, app.run) they are ordinary methods.
+    private const string ShellObjectPattern = @"(?:(?:new\s+activexobject|(?:wscript\.)?createobject)\s*\(\s*[""'](?:wscript\.shell|shell\.application)[""']\s*\)|new-object\s+-comobject\s+(?:[""'](?:wscript\.shell|shell\.application)[""']|(?:wscript\.shell|shell\.application)\b))";
+
+    private static readonly System.Text.RegularExpressions.Regex DirectShellLaunch = new(
+        @"\(?\s*" + ShellObjectPattern + @"\s*\)?\s*\.\s*(?:run|exec|shellexecute)\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    private static readonly System.Text.RegularExpressions.Regex ShellBinding = new(
+        @"(\$?[a-z_][a-z0-9_]*)\s*=\s*\(?\s*" + ShellObjectPattern,
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    private static readonly System.Text.RegularExpressions.Regex ShellLaunchReceiver = new(
+        @"(?<![a-z0-9_$])(\$?[a-z_][a-z0-9_]*)\s*\.\s*(?:run|exec|shellexecute)\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    // Two passes over the script: names bound to a shell object, and names that Run or Exec are called on.
+    private static bool RunsThroughShellObject(string lower)
+    {
+        try
+        {
+            if (DirectShellLaunch.IsMatch(lower)) return true;
+            var bound = new HashSet<string>(StringComparer.Ordinal);
+            foreach (System.Text.RegularExpressions.Match binding in ShellBinding.Matches(lower))
+                bound.Add(binding.Groups[1].Value);
+            if (bound.Count == 0) return false;
+            foreach (System.Text.RegularExpressions.Match launch in ShellLaunchReceiver.Matches(lower))
+                if (bound.Contains(launch.Groups[1].Value)) return true;
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+        return false;
+    }
+
+    // A .reg section under Run or RunOnce that sets a value. Deleted keys ([-HKEY_...]) and deleted values ("name"=-)
+    // remove autoruns instead.
+    private static bool WritesRegistryAutorun(string source)
+    {
+        bool inAutorunSection = false;
+        foreach (var raw in SplitLines(source))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("[", StringComparison.Ordinal))
+            {
+                var key = line.ToLowerInvariant();
+                inAutorunSection = !key.StartsWith("[-", StringComparison.Ordinal)
+                    && (key.EndsWith("\\currentversion\\run]", StringComparison.Ordinal) || key.EndsWith("\\currentversion\\runonce]", StringComparison.Ordinal));
+                continue;
+            }
+            if (!inAutorunSection || line.Length == 0 || line.StartsWith(";", StringComparison.Ordinal)) continue;
+            int equals = line.IndexOf('=');
+            if (equals > 0 && line.Substring(equals + 1).Trim() != "-") return true;
+        }
+        return false;
+    }
+
+    private static readonly string[] DownloadFindingCodes = { "ps:web-dl", "script:bitsadmin-transfer", "script:certutil-download", "script:com-download" };
+
+    // Starting what was fetched: expression execution, process start, COM Run/Exec, or batch start.
+    private static readonly string[] ExecuteTokens = { "invoke-expression", "~iex", "start-process", "invoke-item", "shellexecute", "~start \"", "~start /", "~start %", "& $env:", "& \"$env:" };
 
     private static string ReadTextHead(InspectionInput input, int budget)
     {

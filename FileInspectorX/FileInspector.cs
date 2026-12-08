@@ -91,6 +91,9 @@ public static partial class FileInspector {
             // Group Policy templates: .admx/.adml are XML-based
             if ((a.Equals("admx", StringComparison.OrdinalIgnoreCase) || a.Equals("adml", StringComparison.OrdinalIgnoreCase)) && b.Equals("xml", StringComparison.OrdinalIgnoreCase)) return true;
             if ((b.Equals("admx", StringComparison.OrdinalIgnoreCase) || b.Equals("adml", StringComparison.OrdinalIgnoreCase)) && a.Equals("xml", StringComparison.OrdinalIgnoreCase)) return true;
+            // PowerShell type/format data and CDXML modules are XML documents
+            if ((a.Equals("ps1xml", StringComparison.OrdinalIgnoreCase) || a.Equals("cdxml", StringComparison.OrdinalIgnoreCase)) && b.Equals("xml", StringComparison.OrdinalIgnoreCase)) return true;
+            if ((b.Equals("ps1xml", StringComparison.OrdinalIgnoreCase) || b.Equals("cdxml", StringComparison.OrdinalIgnoreCase)) && a.Equals("xml", StringComparison.OrdinalIgnoreCase)) return true;
             // INI/TOML are both key/value config formats; treat as equivalent to reduce false mismatches
             if ((a.Equals("ini", StringComparison.OrdinalIgnoreCase) && b.Equals("toml", StringComparison.OrdinalIgnoreCase)) ||
                 (a.Equals("toml", StringComparison.OrdinalIgnoreCase) && b.Equals("ini", StringComparison.OrdinalIgnoreCase))) return true;
