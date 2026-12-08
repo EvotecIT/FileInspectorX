@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-      <PackageVersion>1.1.10</PackageVersion>
+      <PackageVersion>1.1.11</PackageVersion>
         <TargetFrameworks>net10.0;net472;netstandard2.0</TargetFrameworks>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
@@ -10,7 +10,7 @@
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <Description>FileInspectorX: dependency-free content type detection (magic bytes + heuristics)</Description>
         <AssemblyName>FileInspectorX</AssemblyName>
-        <VersionPrefix>1.1.10</VersionPrefix>
+        <VersionPrefix>1.1.11</VersionPrefix>
         <DisableImplicitNuGetFallbackFolder>true</DisableImplicitNuGetFallbackFolder>
         <PackageReadmeFile>README.MD</PackageReadmeFile>
         <PackageProjectUrl>https://github.com/EvotecIT/FileInspectorX</PackageProjectUrl>
