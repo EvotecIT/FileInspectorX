@@ -80,7 +80,8 @@ public static partial class FileInspector
             for (int i = alignment; i + 1 < length; i += 2)
             {
                 char c = (char)(buf[i] | (buf[i + 1] << 8));
-                if (c is >= ' ' and <= '~' or '\t' or '\r' or '\n')
+                // Printable ASCII plus Latin letters with accents, so a script with names like "Résumé" stays in one piece.
+                if (c is >= ' ' and <= '~' or '\t' or '\r' or '\n' or >= '\u00A0' and <= '\u024F')
                 {
                     current.Append(c);
                     continue;
@@ -103,7 +104,8 @@ public static partial class FileInspector
         // PowerShell -EncodedCommand is UTF-16LE; embedded scripts are usually UTF-8.
         bool utf16 = bytes.Length >= 4 && bytes[1] == 0 && bytes[3] == 0;
         var decoded = utf16 ? Encoding.Unicode.GetString(bytes) : Encoding.UTF8.GetString(bytes);
-        int printable = decoded.Count(ch => ch is >= ' ' and <= '~' or '\t' or '\r' or '\n');
+        // Text in any script, accented or not; bytes that are not valid text decode to control or replacement characters.
+        int printable = decoded.Count(ch => ch is '\t' or '\r' or '\n' || (!char.IsControl(ch) && ch != '\uFFFD' && !char.IsSurrogate(ch)));
         return decoded.Length > 0 && printable * 10 >= decoded.Length * 9 ? decoded : null;
     }
 }
