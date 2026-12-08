@@ -28,6 +28,20 @@ public static partial class FileInspector
         /// This does not affect <see cref="FileInspectorX.FileInspector.Detect(string)"/> which is always detection-only.
         /// </summary>
         public bool DetectOnly { get; set; } = false;
+        /// <summary>
+        /// Optional name the file was supplied under, used for name checks (double extension, hidden or BiDi names,
+        /// well-known artifact names) when the file is read from a different path, such as a quarantine copy.
+        /// Content is still read from the path passed to the inspection call. Directory parts are ignored.
+        /// </summary>
+        public string? DeclaredFileName { get; set; }
+
+        internal string NameForChecks(string path)
+        {
+            var declared = DeclaredFileName;
+            if (string.IsNullOrWhiteSpace(declared)) return path;
+            var name = System.IO.Path.GetFileName(declared!.Replace('\\', '/').TrimEnd('/'));
+            return string.IsNullOrEmpty(name) ? path : name;
+        }
 
         /// <summary>Include container analysis (ZIP/TAR summaries, inner-archive hints). Default true.</summary>
         public bool IncludeContainer { get; set; } = true;

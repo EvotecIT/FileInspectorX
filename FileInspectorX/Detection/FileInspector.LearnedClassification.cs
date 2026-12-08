@@ -495,9 +495,10 @@ public static partial class FileInspector
     internal static void RefreshDerivedAnalysisAfterLearnedPromotion(
         FileAnalysis analysis,
         InspectionInput input,
-        ContentTypeDetectionResult result)
+        ContentTypeDetectionResult result,
+        DetectionOptions? options = null)
     {
-        var path = input.Name;
+        var path = options?.NameForChecks(input.Name) ?? input.Name;
         if (result.LearnedClassification?.Disposition != LearnedClassificationDisposition.Promoted)
             return;
 

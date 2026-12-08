@@ -382,7 +382,7 @@ public static partial class FileInspector {
 
             // Name + type based heuristics for high-signal artifacts (browsers, AD/registry, transcripts)
             try {
-                var fname = System.IO.Path.GetFileName(path);
+                var fname = System.IO.Path.GetFileName(options!.NameForChecks(path));
                 var lowerName = fname?.ToLowerInvariant() ?? string.Empty;
                 var list = new List<string>(res.SecurityFindings ?? Array.Empty<string>());
 
@@ -523,7 +523,8 @@ public static partial class FileInspector {
             }
 
             // File name/path checks (always cheap)
-            res.NameIssues = string.IsNullOrEmpty(path) ? default : AnalyzeName(path, det);
+            var nameForChecks = options!.NameForChecks(path);
+            res.NameIssues = string.IsNullOrEmpty(nameForChecks) ? default : AnalyzeName(nameForChecks, det);
 
             AnalyzePe(input, res);
 
@@ -539,7 +540,7 @@ public static partial class FileInspector {
                 res.GuessedExtension ??= det?.GuessedExtension;
             }
             if (det != null)
-                RefreshDerivedAnalysisAfterLearnedPromotion(res, input, det);
+                RefreshDerivedAnalysisAfterLearnedPromotion(res, input, det, options);
 
             PopulateDetectionSummary(res);
             RecordUnavailablePathStages(res, options);
