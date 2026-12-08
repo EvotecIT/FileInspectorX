@@ -17,10 +17,12 @@ public static partial class FileInspector
         {
             byte[] buf;
             int n;
+            bool truncated;
             using (var fs = input.OpenRead())
             {
                 buf = new byte[(int)Math.Min(fs.Length, PowerShellHostReadCap)];
                 n = ReadAvailable(fs, buf, 0, buf.Length);
+                truncated = fs.Length > PowerShellHostReadCap;
             }
             if (n <= 0 || IndexOfAscii(buf, n, "System.Management.Automation") < 0) return;
 
@@ -30,7 +32,7 @@ public static partial class FileInspector
             var text = new StringBuilder();
             foreach (var value in ExtractUtf16Strings(buf, n, minChars: 6))
             {
-                if (text.Length >= PowerShellHostTextCap) break;
+                if (text.Length >= PowerShellHostTextCap) { truncated = true; break; }
                 text.AppendLine(value);
                 var decoded = TryDecodeBase64Text(value);
                 if (decoded != null) text.AppendLine(decoded);
@@ -41,10 +43,19 @@ public static partial class FileInspector
                 if (!findings.Contains(finding, StringComparer.OrdinalIgnoreCase)) findings.Add(finding);
             }
             res.SecurityFindings = findings;
+            if (truncated) MarkPowerShellHostIncomplete(res, "pe:powershell-host-scan-limited");
         }
-        catch
+        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
         {
+            MarkPowerShellHostIncomplete(res, "pe:powershell-host-read-failed");
         }
+    }
+
+    // Part of the embedded script was not scanned, so an Allow would rest on partial evidence.
+    private static void MarkPowerShellHostIncomplete(FileAnalysis res, string issue)
+    {
+        res.AnalysisComplete = false;
+        res.AnalysisIssues = MergeAnalysisIssues(res.AnalysisIssues, new[] { issue });
     }
 
     private static int IndexOfAscii(byte[] buf, int length, string value)

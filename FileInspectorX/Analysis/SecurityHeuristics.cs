@@ -112,7 +112,7 @@ internal static partial class SecurityHeuristics
 
             // Fetching content and starting it, possibly on different lines.
             // Text, markup and data files describe commands (readmes, docs, feeds, reports); only scripts and embedded script text run them.
-            bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "txt" or "log" or "rtf" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
+            bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "markdown" or "txt" or "log" or "rtf" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
             if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower)))
                 findings.Add("script:download-execute");
 
@@ -684,12 +684,32 @@ internal static partial class SecurityHeuristics
     internal static readonly string[] WebDownloadTokens = { "invoke-webrequest", "invoke-restmethod", "downloadstring(", "downloadfile(", "downloaddata(", "net.webclient", "~iwr", "~irm" };
 
     // Run and Exec launch programs only on a shell object; elsewhere (RegExp.exec, app.run) they are ordinary methods.
-    private static readonly string[] ShellObjectTokens = { "wscript.shell", "shell.application" };
+    private const string ShellObjectPattern = @"(?:(?:new\s+activexobject|(?:wscript\.)?createobject)\s*\(\s*[""'](?:wscript\.shell|shell\.application)[""']\s*\)|new-object\s+-comobject\s+[""']?(?:wscript\.shell|shell\.application)\b)";
 
-    private static readonly string[] ShellLaunchTokens = { ".run ", ".run(", ".exec(", ".exec " };
+    private static readonly System.Text.RegularExpressions.Regex DirectShellLaunch = new(
+        @"\(?\s*" + ShellObjectPattern + @"\s*\)?\s*\.\s*(?:run|exec|shellexecute)\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    private static readonly System.Text.RegularExpressions.Regex ShellBinding = new(
+        @"(\$?[a-z_][a-z0-9_]*)\s*=\s*\(?\s*" + ShellObjectPattern,
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
     private static bool RunsThroughShellObject(string lower)
-        => ContainsAny(lower, ShellObjectTokens) && ContainsAny(lower, ShellLaunchTokens);
+    {
+        try
+        {
+            if (DirectShellLaunch.IsMatch(lower)) return true;
+            foreach (System.Text.RegularExpressions.Match binding in ShellBinding.Matches(lower))
+            {
+                var receiver = System.Text.RegularExpressions.Regex.Escape(binding.Groups[1].Value);
+                if (System.Text.RegularExpressions.Regex.IsMatch(lower, @"(?<![a-z0-9_$])" + receiver + @"\s*\.\s*(?:run|exec|shellexecute)\b",
+                        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)))
+                    return true;
+            }
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+        return false;
+    }
 
     private static readonly string[] DownloadFindingCodes = { "ps:web-dl", "script:bitsadmin-transfer", "script:certutil-download", "script:com-download" };
 
