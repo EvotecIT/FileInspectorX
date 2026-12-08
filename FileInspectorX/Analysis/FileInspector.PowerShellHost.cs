@@ -34,8 +34,7 @@ public static partial class FileInspector
             {
                 if (text.Length >= PowerShellHostTextCap) { truncated = true; break; }
                 text.AppendLine(value);
-                var decoded = TryDecodeBase64Text(value);
-                if (decoded != null) text.AppendLine(decoded);
+                foreach (var decoded in DecodeBase64Runs(value)) text.AppendLine(decoded);
             }
 
             foreach (var finding in SecurityHeuristics.AssessScriptFromText(text.ToString(), declaredExt: null, includeSecrets: false))
@@ -93,12 +92,32 @@ public static partial class FileInspector
         }
     }
 
+    private static readonly System.Text.RegularExpressions.Regex Base64Run = new(
+        "[A-Za-z0-9+/]{24,}={0,2}", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    // Base64 runs inside an extracted string. A #US entry's length prefix can read as a letter next to the payload
+    // (0x41 is "A", 0x81 0x01 is U+0181), so a run whose length is not a multiple of four is also tried without
+    // its first characters.
+    private static IEnumerable<string> DecodeBase64Runs(string value)
+    {
+        System.Text.RegularExpressions.MatchCollection runs;
+        try { runs = Base64Run.Matches(value); _ = runs.Count; }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { yield break; }
+        foreach (System.Text.RegularExpressions.Match run in runs)
+        {
+            var candidate = run.Value;
+            var decoded = TryDecodeBase64Text(candidate);
+            if (decoded == null && candidate.Length % 4 != 0) decoded = TryDecodeBase64Text(candidate.Substring(candidate.Length % 4));
+            if (decoded != null) yield return decoded;
+        }
+    }
+
     private static string? TryDecodeBase64Text(string value)
     {
         var candidate = value.Trim();
         if (candidate.Length < 24 || candidate.Length % 4 != 0) return null;
         foreach (var c in candidate)
-            if (!(char.IsLetterOrDigit(c) || c is '+' or '/' or '=')) return null;
+            if (!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' || c is '+' or '/' or '=')) return null;
         byte[] bytes;
         try { bytes = Convert.FromBase64String(candidate); } catch { return null; }
         // PowerShell -EncodedCommand is UTF-16LE; embedded scripts are usually UTF-8.
