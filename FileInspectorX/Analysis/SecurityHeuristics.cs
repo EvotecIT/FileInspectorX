@@ -73,7 +73,7 @@ internal static partial class SecurityHeuristics
             if (ContainsAny(lower, new [] { "instance_eval(", "class_eval(", "module_eval(", "kernel.exec(", "open-uri" })) findings.Add("rb:eval");
 
             // Lua exec/loadstring
-            if (ContainsAny(lower, new [] { "~loadstring(", "os.execute(" })) findings.Add("lua:exec");
+            if (ContainsAny(lower, new [] { "~loadstring(", "_g.loadstring(", "os.execute(" })) findings.Add("lua:exec");
 
             // Batch/Generic: certutil decode
             if (ContainsAny(lower, new [] { "certutil -decode", "certutil.exe -decode" })) findings.Add("bat:certutil");

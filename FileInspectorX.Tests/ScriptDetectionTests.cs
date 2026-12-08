@@ -61,6 +61,16 @@ public class ScriptDetectionTests
         Assert.DoesNotContain("Script.DownloadExecute", analysis.Assessment!.Codes);
     }
 
+    [Theory]
+    [InlineData("loadstring(payload)()")]
+    [InlineData("_G.loadstring(payload)()")]
+    public void Inspect_LuaLoadstring_IsLuaExec(string call)
+    {
+        var analysis = InspectText("plugin.lua", "local payload = io.read(\"*a\")\n" + call + "\n");
+
+        Assert.Contains("Script.LuaExec", analysis.Assessment!.Codes);
+    }
+
     [Fact]
     public void Inspect_PowerShellDownloadString_IsNotLabelledLua()
     {
