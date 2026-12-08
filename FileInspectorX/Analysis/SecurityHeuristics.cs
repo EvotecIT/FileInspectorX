@@ -747,16 +747,25 @@ internal static partial class SecurityHeuristics
         return false;
     }
 
-    private static readonly string[] InlineInvokeTokens = { "~iex", "invoke-expression", ".invoke(" };
+    private static readonly string[] InlineInvokeTokens = { "~iex", "invoke-expression", ".invoke(", "~execute(", "~execute ", "~executeglobal", "~eval(" };
 
     private static readonly System.Text.RegularExpressions.Regex AssignmentTarget = new(
-        @"^\$([a-z_][a-z0-9_:]*)\s*=", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        @"^(?:set\s+)?(\$?[a-z_][a-z0-9_:]*)\s*=", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-    // Text built from character codes ([char[]](73,69,88) -join ''), reversed ('...'[-1..-10] -join '') or XOR-decoded bytes.
+    // Text built from character codes ([char[]](73,69,88) -join '' or Chr(77) & Chr(115) & ...), reversed
+    // ('...'[-1..-10] -join '') or XOR-decoded bytes.
     private static bool BuildsHiddenString(string line)
         => ((line.Contains("[char[]](") || line.Contains("[char[]] (")) && line.Contains("-join"))
            || (line.Contains("[-1..") && line.Contains("-join"))
-           || line.Contains("-bxor");
+           || line.Contains("-bxor")
+           || CountOccurrences(line, "chr(") + CountOccurrences(line, "chrw(") >= 3;
+
+    private static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        for (int at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + value.Length, StringComparison.Ordinal)) count++;
+        return count;
+    }
 
     // The hidden text only matters when it is run: on the same line, or later through the variable that holds it.
     private static bool RunsAssembledCommand(string source)
@@ -775,9 +784,9 @@ internal static partial class SecurityHeuristics
         var lower = source.ToLowerInvariant();
         foreach (var name in names)
         {
-            var variable = System.Text.RegularExpressions.Regex.Escape("$" + name) + @"(?![a-z0-9_:])";
+            var variable = (name.StartsWith("$", StringComparison.Ordinal) ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
             var invoked = new System.Text.RegularExpressions.Regex(
-                @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)",
+                @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*|\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)",
                 System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
             try { if (invoked.IsMatch(lower)) return true; } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
         }
