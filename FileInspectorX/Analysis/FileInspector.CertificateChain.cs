@@ -6,7 +6,8 @@ public static partial class FileInspector
 {
     /// <summary>Uses one network policy for certificate, PE and package signer chain checks.</summary>
     private static bool? TryBuildCertificateChain(X509Certificate2 certificate, DetectionOptions? options,
-        FileAnalysis analysis, out string? rootSubject)
+        FileAnalysis analysis, out string? rootSubject,
+        X509Certificate2Collection? intermediates = null, DateTimeOffset? verificationTime = null)
     {
         rootSubject = null;
         bool offline = options?.OfflineCertificateValidation == true;
@@ -26,6 +27,8 @@ public static partial class FileInspector
             using var chain = new X509Chain();
             chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
+            if (intermediates != null) chain.ChainPolicy.ExtraStore.AddRange(intermediates);
+            if (verificationTime.HasValue) chain.ChainPolicy.VerificationTime = verificationTime.Value.LocalDateTime;
 #if NET5_0_OR_GREATER
             chain.ChainPolicy.DisableCertificateDownloads = offline;
 #endif

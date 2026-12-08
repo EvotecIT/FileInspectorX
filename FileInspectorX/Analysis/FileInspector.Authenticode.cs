@@ -53,8 +53,6 @@ public static partial class FileInspector
                     ai.SignatureAlgorithm = cert.SignatureAlgorithm?.FriendlyName;
 
 
-                    ai.ChainValid = TryBuildCertificateChain(cert, options, res, out _);
-                    if (ai.ChainValid == true) res.Flags |= ContentFlags.PeAuthenticodeChainValid;
                     try { ai.IsSelfSigned = string.Equals(cert.Subject, cert.Issuer, StringComparison.OrdinalIgnoreCase); } catch { }
                 }
 
@@ -70,9 +68,34 @@ public static partial class FileInspector
                     }
                 } catch { }
 
-                // Timestamp (countersignature)
+                // Timestamp: an RFC 3161 token (current signing tools) or a legacy countersignature.
+                // Only a timestamp whose signature covers this signer's signature may date the signing certificate.
+                DateTimeOffset? verifiedSigningTime = null;
+#if NET8_0_OR_GREATER
                 try {
-                    if (signer != null && signer.CounterSignerInfos != null && signer.CounterSignerInfos.Count > 0) {
+                    if (signer != null) {
+                        foreach (var ua in signer.UnsignedAttributes) {
+                            if (ua.Oid?.Value != "1.3.6.1.4.1.311.3.3.1" || ua.Values.Count == 0) continue;
+                            if (System.Security.Cryptography.Pkcs.Rfc3161TimestampToken.TryDecode(ua.Values[0].RawData, out var token, out _)) {
+                                res.Flags |= ContentFlags.PeAuthenticodeHasTimestamp;
+                                ai.TimestampPresent = true;
+                                ai.TimestampTime = token.TokenInfo.Timestamp;
+                                X509Certificate2? tsaCertificate = null;
+                                bool tokenValid = false;
+                                try { tokenValid = token.VerifySignatureForSignerInfo(signer, out tsaCertificate, cms.Certificates); } catch { }
+                                if (tsaCertificate != null) {
+                                    ai.TimestampAuthority = tsaCertificate.Subject;
+                                    try { ai.TimestampAuthorityCN = tsaCertificate.GetNameInfo(X509NameType.SimpleName, false); } catch { }
+                                }
+                                if (tokenValid) verifiedSigningTime = token.TokenInfo.Timestamp;
+                            }
+                            break;
+                        }
+                    }
+                } catch { }
+#endif
+                try {
+                    if (ai.TimestampPresent != true && signer != null && signer.CounterSignerInfos != null && signer.CounterSignerInfos.Count > 0) {
                         var tsa = signer.CounterSignerInfos[0];
                         res.Flags |= ContentFlags.PeAuthenticodeHasTimestamp;
                         ai.TimestampPresent = true;
@@ -90,8 +113,17 @@ public static partial class FileInspector
                                 }
                             }
                         }
+                        bool counterSignatureValid = false;
+                        try { tsa.CheckSignature(true); counterSignatureValid = true; } catch { }
+                        if (counterSignatureValid) verifiedSigningTime = ai.TimestampTime;
                     }
                 } catch { }
+
+                // An expired signing certificate is still valid for code timestamped while it was current.
+                if (cert != null) {
+                    ai.ChainValid = TryBuildCertificateChain(cert, options, res, out _, cms.Certificates, verifiedSigningTime);
+                    if (ai.ChainValid == true) res.Flags |= ContentFlags.PeAuthenticodeChainValid;
+                }
             } catch { }
 #endif
             res.Authenticode = ai;

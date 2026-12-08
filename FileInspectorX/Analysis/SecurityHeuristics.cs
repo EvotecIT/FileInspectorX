@@ -115,11 +115,18 @@ internal static partial class SecurityHeuristics
             // Fetching content and starting it, possibly on different lines.
             // Text, markup and data files describe commands (readmes, docs, feeds, reports); only scripts and embedded script text run them.
             bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "markdown" or "txt" or "log" or "rtf" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
-            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower)))
+            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower) || RunsDownloadedFile(source)))
                 findings.Add("script:download-execute");
 
             if (WritesRegistryAutorun(source) && !findings.Contains("script:registry-run-key", StringComparer.OrdinalIgnoreCase))
                 findings.Add("script:registry-run-key");
+
+            // Strings assembled from character codes, reversed or XOR-decoded, then invoked: hides the command from readers and scanners.
+            if (!documentLike && ContainsAny(lower, ObfuscationTokens) && ContainsAny(lower, DynamicInvokeTokens))
+                findings.Add("script:obfuscated-exec");
+
+            foreach (var finding in AssessPassiveFormats(source, lower, declaredExt))
+                if (!findings.Contains(finding, StringComparer.OrdinalIgnoreCase)) findings.Add(finding);
 
             // Network paths and share mappings (UNC, net use, PSDrive)
             var uncShares = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -718,6 +725,114 @@ internal static partial class SecurityHeuristics
         }
         catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
         return false;
+    }
+    // Batch files run a downloaded program by naming it on a later line ("%PUBLIC%\\a.exe" or "call a.exe").
+    private static bool RunsDownloadedFile(string source)
+    {
+        var targets = new List<string>();
+        foreach (var raw in SplitLines(source))
+        {
+            var line = raw.Trim().ToLowerInvariant();
+            if (line.Length == 0) continue;
+            var command = line.StartsWith("call ", StringComparison.Ordinal) ? line.Substring(5).TrimStart() : line;
+            command = command.TrimStart('"');
+            foreach (var target in targets)
+                if (command.StartsWith(target, StringComparison.Ordinal)) return true;
+            bool download = (line.Contains("bitsadmin") && line.Contains("/transfer")) || (line.Contains("certutil") && line.Contains("-urlcache"));
+            if (!download) continue;
+            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            var destination = parts[parts.Length - 1].Trim('"');
+            if (destination.Length > 3 && !destination.Contains("://")) targets.Add(destination);
+        }
+        return false;
+    }
+
+    private static readonly string[] ObfuscationTokens = { "[char[]](", "[char[]] (", "[char[]]@(", "[-1..", "[array]::reverse(", "-bxor" };
+
+    private static readonly string[] DynamicInvokeTokens = { "invoke-expression", "~iex", "& $", "&$", ".invoke(", "invoke-command -scriptblock ([scriptblock]::create(" };
+
+    private static readonly System.Text.RegularExpressions.Regex DdeFormula = new(
+        @"(?:^|[,;\t])\s*""?[=+\-@][^\r\n,;\t]*?[a-z0-9_.]+\|\s*'[^'\r\n]*'\s*![a-z0-9$]+",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(250));
+
+    private static readonly System.Text.RegularExpressions.Regex ExternalFormula = new(
+        @"(?:^|[,;\t])\s*""?[=+\-@]\s*(?:hyperlink|webservice|importxml|importdata|importhtml|importfeed)\s*\(",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(250));
+
+    private static readonly string[] TaskLaunchHosts = { "powershell", "pwsh", "cmd.exe", "cmd ", "mshta", "wscript", "cscript", "rundll32", "regsvr32" };
+
+    private static readonly string[] TaskLaunchArguments = { "-enc", "-encodedcommand", "hidden", "http://", "https://", "frombase64string", "downloadstring" };
+
+    // Formats that run nothing themselves but tell another program what to open or run.
+    private static IEnumerable<string> AssessPassiveFormats(string source, string lower, string? declaredExt)
+    {
+        // Internet shortcut: double-clicking opens the target, which can be a remote script or a program.
+        if (lower.Contains("[internetshortcut]"))
+        {
+            foreach (var raw in SplitLines(source))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith("url=", StringComparison.OrdinalIgnoreCase) && IsDangerousShortcutTarget(line.Substring(4).Trim()))
+                    yield return "shortcut:dangerous-target";
+                else if (line.StartsWith("iconfile=", StringComparison.OrdinalIgnoreCase) && IsRemoteLocation(line.Substring(9).Trim()))
+                    yield return "shortcut:remote-icon";
+            }
+        }
+
+        // Spreadsheet formulas in CSV run when the file is opened in Excel.
+        if (declaredExt is "csv" or "tsv")
+        {
+            bool dde = false, external = false;
+            try { dde = DdeFormula.IsMatch(source); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+            try { external = ExternalFormula.IsMatch(source); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+            if (dde) yield return "csv:dde-formula";
+            if (external) yield return "csv:external-formula";
+        }
+
+        // Scheduled task definition: the Exec action is what Windows runs at the trigger.
+        if (lower.Contains("schemas.microsoft.com/windows/2004/02/mit/task") && lower.Contains("<exec>"))
+        {
+            var command = ReadXmlElementText(lower, "command");
+            var arguments = ReadXmlElementText(lower, "arguments");
+            if (ContainsAny(command, TaskLaunchHosts) && ContainsAny(arguments, TaskLaunchArguments))
+                yield return "task:script-launch";
+        }
+    }
+
+    private static bool IsDangerousShortcutTarget(string target)
+    {
+        if (target.Length == 0) return false;
+        if (target.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || IsRemoteLocation(target) && target.StartsWith("\\\\", StringComparison.Ordinal)) return true;
+        var path = target;
+        int cut = path.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) path = path.Substring(0, cut);
+        int slash = path.LastIndexOfAny(new[] { '/', '\\' });
+        var last = slash >= 0 ? path.Substring(slash + 1) : path;
+        int dot = last.LastIndexOf('.');
+        if (dot <= 0 || slash < 0) return false;
+        return DangerousExtensions.IsDangerous(last.Substring(dot + 1));
+    }
+
+    private static bool IsRemoteLocation(string value)
+        => value.StartsWith("\\\\", StringComparison.Ordinal) || value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReadXmlElementText(string lower, string element)
+    {
+        var builder = new System.Text.StringBuilder();
+        int position = 0;
+        while (true)
+        {
+            int start = lower.IndexOf("<" + element + ">", position, StringComparison.Ordinal);
+            if (start < 0) break;
+            start += element.Length + 2;
+            int end = lower.IndexOf("</" + element + ">", start, StringComparison.Ordinal);
+            if (end < 0) break;
+            builder.Append(lower, start, end - start).Append(' ');
+            position = end;
+        }
+        return builder.ToString();
     }
 
     // A .reg section under Run or RunOnce that sets a value. Deleted keys ([-HKEY_...]) and deleted values ("name"=-)
