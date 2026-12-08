@@ -11,20 +11,23 @@ namespace FileInspectorX;
 public static partial class FileInspector
 {
     private const int TrustENoSignature = unchecked((int)0x800B0100);
+    private const int TrustEBadDigest = unchecked((int)0x80096010);
 
     /// <summary>
     /// On Windows, invokes WinVerifyTrust to evaluate Authenticode policy (catalog-aware).
     /// Populates <see cref="AuthenticodeInfo.IsTrustedWindowsPolicy"/> and <see cref="AuthenticodeInfo.WinTrustStatusCode"/>.
     /// </summary>
-    private static void TryVerifyAuthenticodeWinTrust(string path, FileAnalysis res, DetectionOptions? options)
+    private static void TryVerifyAuthenticodeWinTrust(string path, FileAnalysis res, DetectionOptions? options,
+        bool collectPackageSigner)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
         if (res.Authenticode == null) res.Authenticode = new AuthenticodeInfo();
         Breadcrumbs.Write("WVT_BEGIN", path: path);
         IntPtr pFile = IntPtr.Zero;
         IntPtr pPath = IntPtr.Zero;
+        var guidAction = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        var data = new WINTRUST_DATA();
         try {
-            var guidAction = WINTRUST_ACTION_GENERIC_VERIFY_V2;
             // Build unmanaged WINTRUST_FILE_INFO with explicit unmanaged string to avoid GC/marshalling issues
             var fileInfo = new WINTRUST_FILE_INFO();
             fileInfo.cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_FILE_INFO));
@@ -33,30 +36,53 @@ public static partial class FileInspector
             fileInfo.hFile = IntPtr.Zero;
             fileInfo.pgKnownSubject = IntPtr.Zero;
 
-            var data = new WINTRUST_DATA();
             data.cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA));
             data.dwUIChoice = WTD_UI_NONE;
-            bool revocation = options?.OfflineCertificateValidation != true && OperationSettings.VerifyAuthenticodeRevocation;
+            bool offline = options?.OfflineCertificateValidation == true;
+            bool revocation = !offline && OperationSettings.VerifyAuthenticodeRevocation;
             data.fdwRevocationChecks = revocation ? WTD_REVOKE_WHOLECHAIN : WTD_REVOKE_NONE;
             data.dwUnionChoice = WTD_CHOICE_FILE;
-            data.dwStateAction = WTD_STATEACTION_IGNORE;
+            data.dwStateAction = collectPackageSigner ? WTD_STATEACTION_VERIFY : WTD_STATEACTION_IGNORE;
             // Allocate unmanaged WINTRUST_FILE_INFO and ensure cleanup afterward
             pFile = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WINTRUST_FILE_INFO)));
             Marshal.StructureToPtr(fileInfo, pFile, fDeleteOld: false);
             data.pFile = pFile;
-            data.dwProvFlags = WTD_SAFER_FLAG | WTD_REVOCATION_CHECK_NONE | WTD_HASH_ONLY_FLAG | WTD_CACHE_ONLY_URL_RETRIEVAL;
-            if (revocation) data.dwProvFlags &= ~WTD_REVOCATION_CHECK_NONE;
+            data.dwProvFlags = WTD_SAFER_FLAG | (revocation ? WTD_REVOCATION_CHECK_CHAIN : WTD_REVOCATION_CHECK_NONE);
+            if (offline) data.dwProvFlags |= WTD_CACHE_ONLY_URL_RETRIEVAL;
 
             int status = WinVerifyTrust(IntPtr.Zero, ref guidAction, ref data);
+            bool msiSignatureStream = false;
+            if (status == TrustENoSignature && res.Detection?.Extension == "msi")
+            {
+                // SAFER maps signature errors to "no signature". Take diagnostics from the
+                // second check without accepting a different trust verdict.
+                CloseWinTrustState(ref guidAction, ref data);
+                data.dwStateAction = WTD_STATEACTION_VERIFY;
+                data.dwProvFlags = WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL;
+                data.fdwRevocationChecks = WTD_REVOKE_NONE;
+                int diagnostic = WinVerifyTrust(IntPtr.Zero, ref guidAction, ref data);
+                if (diagnostic != 0) status = diagnostic;
+                msiSignatureStream = status != TrustEBadDigest && HasMsiSignatureStream(path);
+                if (msiSignatureStream)
+                {
+                    res.Authenticode.Present = true;
+                    res.Authenticode.VerificationNote = "Windows could not verify the embedded MSI signature.";
+                }
+            }
             res.Authenticode.WinTrustStatusCode = status;
             res.Authenticode.IsTrustedWindowsPolicy = status == 0;
+            if (status == TrustEBadDigest)
+            {
+                res.Authenticode.Present = true;
+                res.Authenticode.FileHashMatches = false;
+            }
             if (status == 0)
             {
                 res.Authenticode.Present = true;
                 if (string.IsNullOrWhiteSpace(res.Authenticode.VerificationNote))
                     res.Authenticode.VerificationNote = "WinTrust policy validation";
             }
-            else if (status == TrustENoSignature && options?.OfflineCertificateValidation != true)
+            else if (status == TrustENoSignature && !msiSignatureStream && !offline)
             {
                 TryPopulateAuthenticodeFromPowerShell(path, res.Authenticode);
                 if (res.Authenticode.IsTrustedWindowsPolicy == true)
@@ -65,9 +91,13 @@ public static partial class FileInspector
                     res.Authenticode.WinTrustStatusCode = 0;
                 }
             }
+            if (collectPackageSigner && status != TrustENoSignature)
+                PopulateWindowsPackageSigner(data.hWVTStateData, res.Authenticode);
             Breadcrumbs.Write("WVT_END", message: $"status=0x{status:X8}", path: path);
         } catch (Exception ex) { Breadcrumbs.Write("WVT_ERROR", message: ex.GetType().Name+":"+ex.Message, path: path); }
         finally {
+            try { CloseWinTrustState(ref guidAction, ref data); }
+            catch (Exception ex) { Breadcrumbs.Write("WVT_CLOSE_ERROR", message: ex.GetType().Name, path: path); }
             if (pFile != IntPtr.Zero) {
                 try { Marshal.FreeHGlobal(pFile); } catch { }
             }
@@ -78,6 +108,14 @@ public static partial class FileInspector
         }
     }
 
+    private static void CloseWinTrustState(ref Guid action, ref WINTRUST_DATA data)
+    {
+        if (data.hWVTStateData == IntPtr.Zero) return;
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust(IntPtr.Zero, ref action, ref data);
+        data.hWVTStateData = IntPtr.Zero;
+    }
+
     // P/Invoke
     private static readonly Guid WINTRUST_ACTION_GENERIC_VERIFY_V2 = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
 
@@ -86,12 +124,14 @@ public static partial class FileInspector
     private const uint WTD_REVOKE_WHOLECHAIN = 1;
     private const uint WTD_CHOICE_FILE = 1;
     private const uint WTD_STATEACTION_IGNORE = 0;
+    private const uint WTD_STATEACTION_VERIFY = 1;
+    private const uint WTD_STATEACTION_CLOSE = 2;
 
     // Provider flags
     private const uint WTD_REVOCATION_CHECK_NONE = 0x00000010;
-    private const uint WTD_HASH_ONLY_FLAG = 0x00000200;
+    private const uint WTD_REVOCATION_CHECK_CHAIN = 0x00000040;
     private const uint WTD_SAFER_FLAG = 0x00000100;
-    private const uint WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00080000;
+    private const uint WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000;
 
     [DllImport("wintrust.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid pgActionID, ref WINTRUST_DATA pWVTData);
@@ -120,7 +160,7 @@ public static partial class FileInspector
         public IntPtr pwszURLReference;
         public uint dwProvFlags;
         public uint dwUIContext;
-        // Remaining fields omitted (not needed for our use case)
+        public IntPtr pSignatureSettings;
     }
 
     private static void TryPopulateAuthenticodeFromPowerShell(string path, AuthenticodeInfo info)

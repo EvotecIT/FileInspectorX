@@ -44,7 +44,6 @@ public static partial class FileInspector {
             Flags = ContentFlags.None,
             GuessedExtension = det?.GuessedExtension
         };
-        bool msiPropsDone = false;
 
 
         try {
@@ -75,50 +74,32 @@ public static partial class FileInspector {
             InspectionOperation.CheckCancellation();
             if (includeInstaller) TryPopulateContentInstaller(input, res);
 
-            // MSI metadata enrichment (Windows): product version via msi.dll
-            if (input.HasPath && includeInstaller && det.Extension == "msi")
+            // An OLE file with an MSI extension still needs content or a readable installer database.
+            if (input.HasPath && includeInstaller && (det.Extension == "msi" ||
+                det.Extension == "ole2" && string.Equals(Path.GetExtension(path), ".msi", StringComparison.OrdinalIgnoreCase)))
             {
-                try {
-                    Breadcrumbs.Write("MSI_META_BEGIN", path: path);
-                    var msiVer = FileInspector.TryGetMsiVersion(path);
-                    if (!string.IsNullOrWhiteSpace(msiVer))
+                TryPopulateMsiProperties(path, res);
+                if (res.Installer?.Kind == InstallerKind.Msi)
+                {
+                    if (det.Extension == "ole2")
                     {
-                        var dict = res.VersionInfo != null ? new Dictionary<string,string>(res.VersionInfo.ToDictionary(kv => kv.Key, kv => kv.Value)) : new Dictionary<string,string>();
-                        dict["ProductVersion"] = msiVer!;
-                        res.VersionInfo = dict;
+                        det.Extension = "msi";
+                        det.MimeType = "application/x-msi";
+                        det.Confidence = "Medium";
+                        det.Reason = AppendReason(det.Reason, "msi:installer-database");
+                        det.IsDangerous |= DangerousExtensions.IsDangerous(det.Extension);
+                        res.Kind = KindClassifier.Classify(det);
                     }
-                } catch (Exception ex) {
-                    Breadcrumbs.Write("MSI_META_ERROR", message: ex.GetType().Name+":"+ex.Message, path: path);
+
+                    if (res.Installer.Version is string version && !string.IsNullOrWhiteSpace(version))
+                    {
+                        var versionInfo = res.VersionInfo?.ToDictionary(pair => pair.Key, pair => pair.Value)
+                            ?? new Dictionary<string, string>();
+                        versionInfo["ProductVersion"] = version;
+                        res.VersionInfo = versionInfo;
+                    }
                 }
             }
-            // If the file name declares .msi, promote detection to MSI even if the magic stayed at OLE2.
-            // This avoids mislabeling MSI packages as generic OLE2 or Office when installer enrichment is disabled.
-            try
-            {
-                var declaredExtM = System.IO.Path.GetExtension(path)?.TrimStart('.').ToLowerInvariant();
-                if (string.Equals(declaredExtM, "msi", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(det.Extension, "ole2", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!string.Equals(det.Extension, "msi", StringComparison.OrdinalIgnoreCase))
-                    {
-                        det.Extension = "msi"; det.MimeType = "application/x-msi"; det.Confidence = string.IsNullOrEmpty(det.Confidence) ? "High" : det.Confidence;
-                        det.Reason = string.IsNullOrEmpty(det.Reason) ? "declared:msi" : det.Reason + ";declared:msi";
-                    }
-                    // MSI property enrichment is optional and may be disabled for stability; only attempt when enabled
-                    if (input.HasPath && includeInstaller && !msiPropsDone) { TryPopulateMsiProperties(path, res); msiPropsDone = true; }
-                }
-            } catch (Exception ex) { Breadcrumbs.Write("MSI_PROMOTE_ERROR", message: ex.GetType().Name+":"+ex.Message, path: path); }
-            // If we discovered MSI installer metadata later but detection stayed at generic OLE2, promote it to MSI
-            try
-            {
-                if (includeInstaller && res.Installer?.Kind == InstallerKind.Msi && det != null && string.Equals(det.Extension, "ole2", StringComparison.OrdinalIgnoreCase))
-                {
-                    det.Extension = "msi";
-                    det.MimeType = "application/x-msi";
-                    det.Confidence = "High";
-                    det.Reason = string.IsNullOrEmpty(det.Reason) ? "ole2:msi-confirmed" : det.Reason + ";msi-confirmed";
-                }
-            } catch { }
 
             // Best-effort service entry indicator (ASCII scan for 'ServiceMain')
             if (det?.Extension is "exe" or "dll" or "sys" or "cpl")
@@ -350,11 +331,6 @@ public static partial class FileInspector {
             {
                 TryParseP7b(input, res);
             }
-            // MSI package properties (Windows only)
-            if (input.HasPath && includeInstaller && (det?.Extension?.Equals("msi", StringComparison.OrdinalIgnoreCase) ?? false))
-            {
-                if (!msiPropsDone) { TryPopulateMsiProperties(path, res); msiPropsDone = true; }
-            }
             // On Windows, attempt WinVerifyTrust for PEs and package formats (policy validation, including catalog support).
 #if NET8_0_OR_GREATER || NET472
             var declaredExt2 = System.IO.Path.GetExtension(path)?.TrimStart('.').ToLowerInvariant();
@@ -373,7 +349,7 @@ public static partial class FileInspector {
                 (peOrExecutableFamily || packageFamily))
             {
                 if (res.Authenticode == null) res.Authenticode = new AuthenticodeInfo();
-                TryVerifyAuthenticodeWinTrust(path, res, options);
+                TryVerifyAuthenticodeWinTrust(path, res, options, collectPackageSigner: packageFamily);
             }
 #endif
 

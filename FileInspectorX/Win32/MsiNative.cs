@@ -108,6 +108,16 @@ internal static class MsiNative
         return sb.ToString();
     }
 
+    internal static DateTime? GetSummaryFileTime(SafeMsiHandle summary, uint property)
+    {
+        const uint FileTimeType = 64; // VT_FILETIME
+        uint count = 0;
+        int result = MsiSummaryInfoGetPropertyW(summary.Value, property, out uint type, out _, out var fileTime, null, ref count);
+        if (result != ERROR_SUCCESS || type != FileTimeType) return null;
+        long value = ((long)fileTime.dwHighDateTime << 32) | (uint)fileTime.dwLowDateTime;
+        return value > 0 && value <= DateTime.MaxValue.ToFileTimeUtc() ? DateTime.FromFileTimeUtc(value) : null;
+    }
+
     internal static bool CloseHandle(uint h) { try { return MsiCloseHandle(h) == ERROR_SUCCESS; } catch { return false; } }
 
     internal static string? GetLastErrorString()

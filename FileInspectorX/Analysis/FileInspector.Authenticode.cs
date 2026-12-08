@@ -1,4 +1,7 @@
+using System.Formats.Asn1;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace FileInspectorX;
 
@@ -49,23 +52,6 @@ public static partial class FileInspector
                     ai.SignerSerialHex = cert.SerialNumber;
                     ai.SignatureAlgorithm = cert.SignatureAlgorithm?.FriendlyName;
 
-                    // EKUs (friendly names when available)
-                    try {
-                        foreach (var ext in cert.Extensions)
-                        {
-                            if (ext is System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension eku)
-                            {
-                                var list = new List<string>();
-                                foreach (var oid in eku.EnhancedKeyUsages)
-                                {
-                                    var label = !string.IsNullOrWhiteSpace(oid.FriendlyName) ? oid.FriendlyName : oid.Value;
-                                    if (!string.IsNullOrWhiteSpace(label)) list.Add(label!);
-                                }
-                                if (list.Count > 0) ai.EnhancedKeyUsages = list;
-                                break;
-                            }
-                        }
-                    } catch { }
 
                     ai.ChainValid = TryBuildCertificateChain(cert, options, res, out _);
                     if (ai.ChainValid == true) res.Flags |= ContentFlags.PeAuthenticodeChainValid;
@@ -112,27 +98,54 @@ public static partial class FileInspector
         } catch { }
     }
 
-    private static void FillCertFields(System.Security.Cryptography.X509Certificates.X509Certificate2 cert, AuthenticodeInfo ai)
+    private static void FillCertFields(X509Certificate2 certificate, AuthenticodeInfo info)
     {
-        try {
-            static string? GetRdn(System.Security.Cryptography.X509Certificates.X500DistinguishedName dn, string key)
+        (info.SignerSubjectCN, info.SignerSubjectO) = ReadCertificateNames(certificate.SubjectName);
+        (info.IssuerCN, info.IssuerO) = ReadCertificateNames(certificate.IssuerName);
+
+        try
+        {
+            if (certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault() is not { } usage) return;
+            var names = usage.EnhancedKeyUsages.Cast<Oid>()
+                .Select(oid => string.IsNullOrWhiteSpace(oid.FriendlyName) ? oid.Value : oid.FriendlyName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(name => name!)
+                .ToList();
+            if (names.Count > 0) info.EnhancedKeyUsages = names;
+        }
+        catch (CryptographicException)
+        {
+            // A malformed usage extension does not invalidate the other signer evidence.
+        }
+    }
+
+    private static (string? CommonName, string? Organization) ReadCertificateNames(X500DistinguishedName distinguishedName)
+    {
+        string? commonName = null;
+        string? organization = null;
+        try
+        {
+            var names = new AsnReader(distinguishedName.RawData, AsnEncodingRules.DER).ReadSequence();
+            while (names.HasData)
             {
-                var s = dn?.Name ?? string.Empty;
-                if (string.IsNullOrEmpty(s)) return null;
-                foreach (var part in s.Split(','))
+                var set = names.ReadSetOf();
+                while (set.HasData)
                 {
-                    var kv = part.Trim();
-                    int eq = kv.IndexOf('='); if (eq <= 0) continue;
-                    var k = kv.Substring(0, eq).Trim(); var v = kv.Substring(eq + 1).Trim();
-                    if (k.Equals(key, StringComparison.OrdinalIgnoreCase)) return v;
+                    var attribute = set.ReadSequence();
+                    var oid = attribute.ReadObjectIdentifier();
+                    var tag = attribute.PeekTag();
+                    if (tag.TagClass != TagClass.Universal || tag.TagValue is not (12 or 19 or 20 or 30)) continue;
+                    if (oid == "2.5.4.3") commonName = attribute.ReadCharacterString((UniversalTagNumber)tag.TagValue);
+                    else if (oid == "2.5.4.10") organization = attribute.ReadCharacterString((UniversalTagNumber)tag.TagValue);
                 }
-                return null;
             }
-            ai.SignerSubjectCN = GetRdn(cert.SubjectName, "CN");
-            ai.SignerSubjectO  = GetRdn(cert.SubjectName, "O");
-            ai.IssuerCN = GetRdn(cert.IssuerName, "CN");
-            ai.IssuerO  = GetRdn(cert.IssuerName, "O");
-        } catch { }
+        }
+        catch (AsnContentException)
+        {
+            // A malformed name cannot provide a reliable publisher identity.
+            return (null, null);
+        }
+        return (commonName, organization);
     }
 
     private static bool TryGetAuthenticodeContentDigest(byte[] content, out string oid, out byte[] digest)

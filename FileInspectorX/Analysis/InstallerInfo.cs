@@ -23,7 +23,7 @@ public sealed class InstallerInfo
     public string? UpgradeCode { get; set; }
     /// <summary>MSI manufacturer, when applicable.</summary>
     public string? Manufacturer { get; set; }
-    /// <summary>MSI per-user vs per-machine scope derived from ALLUSERS property (PerUser/PerMachine), when detectable.</summary>
+    /// <summary>MSI install context from ALLUSERS (PerUser, PerMachine, or ContextDependent), when detectable.</summary>
     public string? Scope { get; set; }
     /// <summary>Author metadata (when present).</summary>
     public string? Author { get; set; }

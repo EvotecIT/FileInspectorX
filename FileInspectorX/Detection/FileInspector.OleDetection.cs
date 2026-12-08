@@ -6,12 +6,16 @@ namespace FileInspectorX;
 
 public static partial class FileInspector
 {
+    private static readonly Guid MsiPackageClassId = new Guid("000C1084-0000-0000-C000-000000000046");
+
     private static ContentTypeDetectionResult? TryRefineOle2Subtype(Stream stream) {
         try {
             // Stream names, rather than text stored in arbitrary payload sectors,
             // identify a compound-document subtype. Sector chains remain partial.
-            if (TryGetOleDirectoryNames(stream, out var names))
+            if (TryGetOleDirectoryNames(stream, out var names, out var rootClassId))
             {
+                if (rootClassId == MsiPackageClassId)
+                    return new ContentTypeDetectionResult { Extension = "msi", MimeType = "application/x-msi", Confidence = "Medium", Reason = "ole2:msi-cfbf;root-class-id;sector-chains-partial" };
                 if (names.Any(nm => nm.Equals("WordDocument", StringComparison.OrdinalIgnoreCase)))
                     return new ContentTypeDetectionResult { Extension = "doc", MimeType = "application/msword", Confidence = "Medium", Reason = "ole2:word-cfbf;sector-chains-partial" };
                 if (names.Any(nm => nm.Equals("Workbook", StringComparison.OrdinalIgnoreCase) || nm.Equals("Book", StringComparison.OrdinalIgnoreCase)))
@@ -19,9 +23,8 @@ public static partial class FileInspector
                 if (names.Any(nm => nm.Equals("PowerPoint Document", StringComparison.OrdinalIgnoreCase)))
                     return new ContentTypeDetectionResult { Extension = "ppt", MimeType = "application/vnd.ms-powerpoint", Confidence = "Medium", Reason = "ole2:ppt-cfbf;sector-chains-partial" };
                 bool hasSummary = names.Any(nm => nm.IndexOf("SummaryInformation", StringComparison.OrdinalIgnoreCase) >= 0 || (nm.Length > 0 && nm[0] == '\u0005' && nm.IndexOf("SummaryInformation", StringComparison.OrdinalIgnoreCase) >= 1));
-                int hits = 0;
                 string[] msiNames = new [] { "Property", "Directory", "Feature", "Media", "Component", "File", "InstallExecuteSequence" };
-                foreach (var nm in names) foreach (var t in msiNames) { if (nm.Equals(t, StringComparison.OrdinalIgnoreCase)) { hits++; break; } }
+                int hits = msiNames.Count(table => names.Contains(table, StringComparer.OrdinalIgnoreCase));
                 if (hasSummary && hits >= 2)
                     return new ContentTypeDetectionResult { Extension = "msi", MimeType = "application/x-msi", Confidence = "Medium", Reason = "ole2:msi-cfbf;sector-chains-partial" };
             }
@@ -30,8 +33,12 @@ public static partial class FileInspector
     }
 
     internal static bool TryGetOleDirectoryNames(Stream stream, out List<string> names)
+        => TryGetOleDirectoryNames(stream, out names, out _);
+
+    private static bool TryGetOleDirectoryNames(Stream stream, out List<string> names, out Guid? rootClassId)
     {
         names = new List<string>();
+        rootClassId = null;
         long save = stream.CanSeek ? stream.Position : 0;
         try {
             if (!stream.CanSeek) return false;
@@ -48,8 +55,9 @@ public static partial class FileInspector
             int dirStartSid = BitConverter.ToInt32(hdr, 0x30);
             int fatCount = BitConverter.ToInt32(hdr, 0x2C);
             int readBudget = Math.Max(512, OperationSettings.DetectionReadBudgetBytes);
-            int maxFatSectorsByBudget = Math.Max(1, readBudget / sectorSize);
-            if (dirStartSid < 0 || fatCount <= 0) return false;
+            if (dirStartSid < 0 || fatCount <= 0 || readBudget < hdr.Length + sectorSize) return false;
+            // Keep space for the first directory sector even when the file has a large FAT.
+            int maxFatSectorsByBudget = (readBudget - hdr.Length - sectorSize) / sectorSize;
             // Read FAT sector SIDs from DIFAT in header (109 entries)
             var fatSids = new List<int>();
             for (int i = 0; i < 109; i++)
@@ -57,13 +65,12 @@ public static partial class FileInspector
                 int sid = BitConverter.ToInt32(hdr, 0x4C + i*4);
                 if (sid >= 0 && fatSids.Count < fatCount && fatSids.Count < maxFatSectorsByBudget) fatSids.Add(sid);
             }
-            if (fatSids.Count == 0 || fatCount == 0) return false;
             // Build FAT table
             var fat = new List<int>(Math.Min(fatSids.Count * (sectorSize / 4), readBudget / 4));
             int bytesRead = 512;
             foreach (var sid in fatSids)
             {
-                if (bytesRead > readBudget - sectorSize) break;
+                if (bytesRead > readBudget - 2 * sectorSize) break;
                 long off = ((long)sid + 1) * sectorSize;
                 if (off < 0 || off + sectorSize > stream.Length) continue;
                 stream.Seek(off, SeekOrigin.Begin);
@@ -75,10 +82,11 @@ public static partial class FileInspector
                 for (int p = 0; p + 4 <= sec.Length; p += 4)
                     fat.Add(BitConverter.ToInt32(sec, p));
             }
-            // Walk directory stream through FAT (bounded). Increase sectors for robust MSI detection.
-            const int ENDOFCHAIN = unchecked((int)0xFFFFFFFE);
-            int cur = dirStartSid; int maxSectors = Math.Min(64, Math.Max(1, (readBudget - bytesRead) / sectorSize)); int sectors = 0;
-            while (cur >= 0 && cur < fat.Count && sectors < maxSectors)
+            // The header locates the first directory sector even when the bounded FAT does not cover it.
+            int cur = dirStartSid;
+            int maxSectors = Math.Min(64, (readBudget - bytesRead) / sectorSize);
+            var visited = new HashSet<int>();
+            while (cur >= 0 && visited.Count < maxSectors && visited.Add(cur))
             {
                 long off = ((long)cur + 1) * sectorSize;
                 if (off < 0 || off + sectorSize > stream.Length) break;
@@ -99,13 +107,18 @@ public static partial class FileInspector
                             try {
                                 string nm = Encoding.Unicode.GetString(dirSec, p, bytes);
                                 if (!string.IsNullOrWhiteSpace(nm)) names.Add(nm);
+                                if (objectType == 5 && cur == dirStartSid && p == 0 && nm == "Root Entry")
+                                {
+                                    var classId = new byte[16];
+                                    Buffer.BlockCopy(dirSec, 0x50, classId, 0, classId.Length);
+                                    rootClassId = new Guid(classId);
+                                }
                             } catch { }
                         }
                     }
                 }
-                int next = fat[cur];
-                if (next == ENDOFCHAIN) break;
-                cur = next; sectors++;
+                if (cur >= fat.Count) break;
+                cur = fat[cur];
             }
             return names.Count > 0;
         } catch { return false; }

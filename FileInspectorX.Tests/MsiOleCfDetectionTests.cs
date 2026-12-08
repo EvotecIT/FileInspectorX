@@ -7,6 +7,40 @@ namespace FileInspectorX.Tests;
 
 public class MsiOleCfDetectionTests
 {
+    [Fact]
+    public void Analyze_DoesNotTreatGenericCompoundFileAsMsiByName()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".msi");
+        var bytes = new byte[1536];
+        byte[] signature = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
+        signature.CopyTo(bytes, 0);
+        bytes[0x1A] = 3;
+        bytes[0x1C] = 0xFE;
+        bytes[0x1D] = 0xFF;
+        bytes[0x1E] = 9;
+        bytes[0x20] = 6;
+        bytes[0x2C] = 1;
+        bytes[0x30] = 1;
+        var root = Encoding.Unicode.GetBytes("Root Entry\0");
+        root.CopyTo(bytes, 1024);
+        bytes[1024 + 0x40] = (byte)root.Length;
+        bytes[1024 + 0x42] = 5;
+
+        try
+        {
+            File.WriteAllBytes(path, bytes);
+            var result = FileInspector.Analyze(path, new FileInspector.DetectionOptions
+            {
+                IncludeInstaller = false,
+                IncludeAuthenticode = false,
+                IncludePermissions = false
+            });
+            Assert.Equal("ole2", result.Detection?.Extension);
+            Assert.Null(result.Installer);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(110)]

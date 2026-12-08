@@ -278,7 +278,7 @@ public static partial class FileInspector
                 Add("Sig.BadEnvelope", 15);
                 hasSignatureFailure = true;
             }
-            if (sig.IsTrustedWindowsPolicy == false && !winTrustReportsNoSignature)
+            if (sig.IsTrustedWindowsPolicy == false && (sig.Present || !winTrustReportsNoSignature))
             {
                 Add("Sig.WinTrustInvalid", 25);
                 hasSignatureFailure = true;

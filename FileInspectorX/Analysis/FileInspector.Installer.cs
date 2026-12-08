@@ -230,11 +230,14 @@ public static partial class FileInspector
                     info.ProductCode = ProductCode;
                     if (!string.IsNullOrWhiteSpace(ProductVersion)) info.Version = ProductVersion;
                     if (!string.IsNullOrWhiteSpace(UpgradeCode)) info.UpgradeCode = UpgradeCode;
-                    // Scope
-                    if (!string.IsNullOrWhiteSpace(AllUsers))
+                    // ALLUSERS=2 lets Windows Installer select the context at install time.
+                    info.Scope = AllUsers switch
                     {
-                        info.Scope = (AllUsers == "1" || AllUsers == "2") ? "PerMachine" : "PerUser";
-                    }
+                        "1" => "PerMachine",
+                        "2" => "ContextDependent",
+                        null or "" => "PerUser",
+                        _ => null
+                    };
                     // URLs/contacts
                     if (!string.IsNullOrWhiteSpace(UrlInfoAbout)) info.UrlInfoAbout = UrlInfoAbout;
                     if (!string.IsNullOrWhiteSpace(UrlUpdateInfo)) info.UrlUpdateInfo = UrlUpdateInfo;
@@ -301,8 +304,8 @@ public static partial class FileInspector
             string? author = MsiNative.GetSummaryString(hSum, PID_AUTHOR);
             string? comments = MsiNative.GetSummaryString(hSum, PID_COMMENTS);
             string? rev = MsiNative.GetSummaryString(hSum, PID_REVNUMBER);
-            string? created = MsiNative.GetSummaryString(hSum, PID_CREATE_DTM);
-            string? lastSaved = MsiNative.GetSummaryString(hSum, PID_LASTSAVE_DTM);
+            DateTime? created = MsiNative.GetSummaryFileTime(hSum, PID_CREATE_DTM);
+            DateTime? lastSaved = MsiNative.GetSummaryFileTime(hSum, PID_LASTSAVE_DTM);
             if (!string.IsNullOrEmpty(author) || !string.IsNullOrEmpty(comments))
             {
                 var info = res.Installer ?? new InstallerInfo();
@@ -318,13 +321,12 @@ public static partial class FileInspector
                 info.PackageCode = rev;
                 res.Installer = info;
             }
-            // Dates (best-effort: the API lets us format to string; parse to UTC when possible)
-            if (!string.IsNullOrEmpty(created) || !string.IsNullOrEmpty(lastSaved))
+            if (created.HasValue || lastSaved.HasValue)
             {
                 var info = res.Installer ?? new InstallerInfo();
                 info.Kind = InstallerKind.Msi;
-                if (!string.IsNullOrEmpty(created) && DateTime.TryParse(created, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var cdt)) info.CreatedUtc = cdt;
-                if (!string.IsNullOrEmpty(lastSaved) && DateTime.TryParse(lastSaved, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var ldt)) info.LastSavedUtc = ldt;
+                info.CreatedUtc = created;
+                info.LastSavedUtc = lastSaved;
                 res.Installer = info;
             }
         }
