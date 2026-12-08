@@ -789,7 +789,13 @@ internal static partial class SecurityHeuristics
         return count;
     }
 
-    private static readonly string[] PipelineInvokeTokens = { "~iex", "invoke-expression" };
+    // Text handed to iex or Invoke-Expression through a pipeline, or as the command's argument.
+    private static readonly System.Text.RegularExpressions.Regex EvaluatesPipeline = new(
+        @"\|\s*(?:iex|invoke-expression)\b|^\s*(?:iex|invoke-expression)\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    // Hostile input can assign the hidden text to many names; past this many, new names are not followed.
+    private const int AssembledNameLimit = 32;
 
     // The hidden text only matters when it is run: in the statement that builds it, or later through a variable.
     // Statements are read in order. A variable keeps the hidden text while it is assigned values derived from it
@@ -797,32 +803,61 @@ internal static partial class SecurityHeuristics
     // checked against the bindings from before that assignment.
     private static bool RunsAssembledCommand(string source)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var raw in SplitLines(source))
+        var names = new Dictionary<string, AssembledName>(StringComparer.Ordinal);
+        try
         {
-            var line = raw.Trim().ToLowerInvariant();
-            if (line.Length == 0) continue;
-            foreach (var statement in SplitStatements(line))
+            foreach (var raw in SplitLines(source))
             {
-                bool builds = BuildsHiddenString(statement);
-                if (builds && ContainsAny(statement, InlineInvokeTokens)) return true;
-                var target = AssignmentTarget.Match(statement);
-                var value = target.Success ? statement.Substring(target.Length) : statement;
-                var evaluated = WithoutLiteralText(value);
-                bool derived = false;
-                foreach (var name in names)
+                var line = raw.Trim().ToLowerInvariant();
+                if (line.Length == 0) continue;
+                foreach (var statement in SplitStatements(line))
                 {
-                    if (InvokesVariable(value, name)) return true;
-                    if (!MentionsVariable(evaluated, name)) continue;
-                    if (ContainsAny(value, PipelineInvokeTokens)) return true;
-                    derived = true;
+                    bool builds = BuildsHiddenString(statement);
+                    if (builds && ContainsAny(statement, InlineInvokeTokens)) return true;
+                    var target = AssignmentTarget.Match(statement);
+                    var value = target.Success ? statement.Substring(target.Length) : statement;
+                    var evaluated = WithoutLiteralText(value);
+                    bool derived = false;
+                    foreach (var name in names.Values)
+                    {
+                        if (name.Invoked.IsMatch(value)) return true;
+                        if (!name.Mentioned.IsMatch(evaluated)) continue;
+                        if (EvaluatesPipeline.IsMatch(evaluated)) return true;
+                        derived = true;
+                    }
+                    if (!target.Success) continue;
+                    var assigned = target.Groups[1].Value;
+                    if (builds || derived)
+                    {
+                        if (!names.ContainsKey(assigned) && names.Count < AssembledNameLimit) names[assigned] = new AssembledName(assigned);
+                    }
+                    else names.Remove(assigned);
                 }
-                if (!target.Success) continue;
-                if (builds || derived) names.Add(target.Groups[1].Value);
-                else names.Remove(target.Groups[1].Value);
             }
         }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
         return false;
+    }
+
+    // Patterns for one tracked variable, built once. PowerShell runs a variable with & $name, iex or
+    // Invoke-Expression; VBScript with Execute, ExecuteGlobal or Eval. In VBScript & joins strings, so it is a call
+    // only in front of a PowerShell variable.
+    private sealed class AssembledName
+    {
+        internal readonly System.Text.RegularExpressions.Regex Invoked;
+        internal readonly System.Text.RegularExpressions.Regex Mentioned;
+
+        internal AssembledName(string name)
+        {
+            bool powerShell = name.StartsWith("$", StringComparison.Ordinal);
+            var variable = (powerShell ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
+            var invoked = powerShell
+                ? @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)"
+                : @"(?:\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable;
+            var options = System.Text.RegularExpressions.RegexOptions.CultureInvariant;
+            Invoked = new System.Text.RegularExpressions.Regex(invoked, options, TimeSpan.FromMilliseconds(250));
+            Mentioned = new System.Text.RegularExpressions.Regex(variable, options, TimeSpan.FromMilliseconds(250));
+        }
     }
 
     // Statements of one script line, split at semicolons outside quotes, without the trailing comment
@@ -855,46 +890,19 @@ internal static partial class SecurityHeuristics
         if (last.Length > 0) yield return last;
     }
 
-    // PowerShell does not expand variables inside single quotes.
+    // PowerShell does not expand variables inside single quotes; an apostrophe inside double quotes is just text.
     private static string WithoutLiteralText(string text)
     {
         if (text.IndexOf('\'') < 0) return text;
         var builder = new System.Text.StringBuilder(text.Length);
-        bool literal = false;
+        char quote = '\0';
         foreach (var c in text)
         {
-            if (c == '\'') { literal = !literal; continue; }
-            if (!literal) builder.Append(c);
+            if (quote == '\0' && (c == '\'' || c == '"')) { quote = c; if (c == '"') builder.Append(c); continue; }
+            if (quote == c) { quote = '\0'; if (c == '"') builder.Append(c); continue; }
+            if (quote != '\'') builder.Append(c);
         }
         return builder.ToString();
-    }
-
-    private static string VariablePattern(string name)
-        => (name.StartsWith("$", StringComparison.Ordinal) ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
-
-    private static bool MentionsVariable(string text, string name)
-    {
-        try
-        {
-            return System.Text.RegularExpressions.Regex.IsMatch(text, VariablePattern(name), System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
-        }
-        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return false; }
-    }
-
-    // PowerShell runs a variable with & $name, iex or Invoke-Expression; VBScript with Execute, ExecuteGlobal or Eval.
-    // In VBScript & joins strings, so it is a call only in front of a PowerShell variable.
-    private static bool InvokesVariable(string line, string name)
-    {
-        bool powerShell = name.StartsWith("$", StringComparison.Ordinal);
-        var variable = VariablePattern(name);
-        var pattern = powerShell
-            ? @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)"
-            : @"(?:\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable;
-        try
-        {
-            return System.Text.RegularExpressions.Regex.IsMatch(line, pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
-        }
-        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return false; }
     }
 
     private static readonly System.Text.RegularExpressions.Regex DdeFormula = new(
