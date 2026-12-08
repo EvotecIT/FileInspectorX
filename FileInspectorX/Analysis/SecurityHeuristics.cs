@@ -111,8 +111,8 @@ internal static partial class SecurityHeuristics
             }
 
             // Fetching content and starting it, possibly on different lines.
-            // Markup and data files describe commands (docs, feeds, reports); only scripts and embedded script text run them.
-            bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
+            // Text, markup and data files describe commands (readmes, docs, feeds, reports); only scripts and embedded script text run them.
+            bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "txt" or "log" or "rtf" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
             if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && ContainsAny(lower, ExecuteTokens))
                 findings.Add("script:download-execute");
 

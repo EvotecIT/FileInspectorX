@@ -38,7 +38,7 @@ public static partial class FileInspector {
         var res = new FileAnalysis {
             SettingsSnapshot = options.Settings,
             HasFileSystemSource = input.HasPath,
-            SourceFileName = input.Name,
+            SourceFileName = options.NameForChecks(input.Name),
             Detection = det,
             Kind = KindClassifier.Classify(det),
             Flags = ContentFlags.None,
@@ -136,7 +136,7 @@ public static partial class FileInspector {
                     res.ScriptLanguage = MapShebang(first);
                 }
                 // JS minified heuristic if file extension is .js
-                var declaredExt = System.IO.Path.GetExtension(path)?.TrimStart('.').ToLowerInvariant();
+                var declaredExt = System.IO.Path.GetExtension(options!.NameForChecks(path))?.TrimStart('.').ToLowerInvariant();
                 var detectedExt = (det?.Extension ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant();
                 string? mappedScript = MapScriptLanguageFromExtension(detectedExt) ??
                                        MapScriptLanguageFromExtension(declaredExt);

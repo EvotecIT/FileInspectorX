@@ -36,6 +36,24 @@ public class ScriptDetectionTests
     }
 
     [Fact]
+    public void Inspect_ReadmeDescribingDownloadAndRun_IsNotDownloadExecute()
+    {
+        var analysis = InspectText("README.txt", "Setup\r\n\r\nDownload the agent with:\r\n  certutil -urlcache -split -f http://203.0.113.7/agent.msi agent.msi\r\nThen start it with: start \"\" agent.msi\r\n");
+
+        Assert.DoesNotContain("Script.DownloadExecute", analysis.Assessment!.Codes);
+    }
+
+    // A quarantine copy carries a storage name; the uploaded name decides whether the type is disguised.
+    [Fact]
+    public void Inspect_QuarantinedScriptWithDeclaredScriptName_IsNotDisguised()
+    {
+        var analysis = InspectBytes("0f3c9a.quarantine", Encoding.UTF8.GetBytes("param([string]$Path)\r\nGet-ChildItem -Path $Path -Recurse | Where-Object { $_.Length -gt 1MB } | Select-Object FullName, Length\r\n"), "Get-LargeFiles.ps1");
+
+        Assert.Equal("Get-LargeFiles.ps1", analysis.SourceName);
+        Assert.DoesNotContain("Type.DangerousMismatch", analysis.Assessment!.Codes);
+    }
+
+    [Fact]
     public void Inspect_BatchFileThatLaunchesPowerShell_StaysBatchAndAllowed()
     {
         var analysis = InspectText("Pester.bat", "@echo off\r\nSET DIR=%~dp0%\r\nif '%1'=='/?' goto usage\r\n@PowerShell -NonInteractive -NoProfile -Command \"& Import-Module '%DIR%Pester.psm1'; & { Invoke-Pester -EnableExit }\"\r\ngoto :eof\r\n:usage\r\necho Usage\r\n");
@@ -77,14 +95,14 @@ public class ScriptDetectionTests
 
     private static FileAnalysis InspectText(string name, string content) => InspectBytes(name, Encoding.UTF8.GetBytes(content));
 
-    private static FileAnalysis InspectBytes(string name, byte[] content)
+    private static FileAnalysis InspectBytes(string name, byte[] content, string? declaredFileName = null)
     {
         var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FileInspectorX-" + Guid.NewGuid().ToString("N")));
         try
         {
             var path = Path.Combine(directory.FullName, name);
             File.WriteAllBytes(path, content);
-            return FileInspector.Inspect(path);
+            return FileInspector.Inspect(path, new FileInspector.DetectionOptions { DeclaredFileName = declaredFileName });
         }
         finally
         {
