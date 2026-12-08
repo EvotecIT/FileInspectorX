@@ -122,6 +122,14 @@ public class ScriptDetectionTests
     }
 
     [Fact]
+    public void Inspect_ModuleUsingCharacterArraysAndReverse_IsNotObfuscatedExecution()
+    {
+        var assessment = InspectText("Loader.psm1", "$name = $Path.TrimStart([char[]]@('\\\\', '/'))\r\n$items = @(Get-ChildItem); [Array]::Reverse($items)\r\n& $Command @Arguments\r\n").Assessment!;
+
+        Assert.DoesNotContain("Script.ObfuscatedExecution", assessment.Codes);
+    }
+
+    [Fact]
     public void Inspect_RandomPasswordFromCharacterCodes_IsAllowed()
     {
         var assessment = InspectText("New-Password.ps1", "param([int]$Length = 16)\r\n$chars = [char[]](65..90) + [char[]](97..122)\r\n-join ($chars | Get-Random -Count $Length)\r\n").Assessment!;
@@ -194,6 +202,23 @@ public class ScriptDetectionTests
 
         Assert.DoesNotContain("Task.ScriptLaunch", assessment.Codes);
         Assert.Equal(AssessmentDecision.Allow, assessment.Decision);
+    }
+
+    // A log that captured script text opens in a viewer; a program renamed to .txt is still a disguise.
+    [Fact]
+    public void Inspect_LogContainingScriptText_IsNotDisguised()
+    {
+        var analysis = InspectText("build.log", "function Get-BuildInfo {\r\n    param([string]$Path)\r\n    $items = Get-ChildItem -Path $Path -Recurse\r\n    foreach ($item in $items) { Write-Output $item.FullName }\r\n}\r\nGet-BuildInfo -Path $PSScriptRoot\r\n");
+
+        Assert.DoesNotContain("Type.DangerousMismatch", analysis.Assessment!.Codes);
+    }
+
+    [Fact]
+    public void Inspect_ProgramNamedAsText_IsDisguised()
+    {
+        var analysis = InspectBytes("notes.txt", TestHelpers.CreateMinimalPe());
+
+        Assert.Contains("Type.DangerousMismatch", analysis.Assessment!.Codes);
     }
 
     [Fact]

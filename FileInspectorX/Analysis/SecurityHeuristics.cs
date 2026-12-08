@@ -122,7 +122,7 @@ internal static partial class SecurityHeuristics
                 findings.Add("script:registry-run-key");
 
             // Strings assembled from character codes, reversed or XOR-decoded, then invoked: hides the command from readers and scanners.
-            if (!documentLike && ContainsAny(lower, ObfuscationTokens) && ContainsAny(lower, DynamicInvokeTokens))
+            if (!documentLike && RunsAssembledCommand(source))
                 findings.Add("script:obfuscated-exec");
 
             foreach (var finding in AssessPassiveFormats(source, lower, declaredExt))
@@ -747,9 +747,42 @@ internal static partial class SecurityHeuristics
         return false;
     }
 
-    private static readonly string[] ObfuscationTokens = { "[char[]](", "[char[]] (", "[char[]]@(", "[-1..", "[array]::reverse(", "-bxor" };
+    private static readonly string[] InlineInvokeTokens = { "~iex", "invoke-expression", ".invoke(" };
 
-    private static readonly string[] DynamicInvokeTokens = { "invoke-expression", "~iex", "& $", "&$", ".invoke(", "invoke-command -scriptblock ([scriptblock]::create(" };
+    private static readonly System.Text.RegularExpressions.Regex AssignmentTarget = new(
+        @"^\$([a-z_][a-z0-9_:]*)\s*=", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    // Text built from character codes ([char[]](73,69,88) -join ''), reversed ('...'[-1..-10] -join '') or XOR-decoded bytes.
+    private static bool BuildsHiddenString(string line)
+        => ((line.Contains("[char[]](") || line.Contains("[char[]] (")) && line.Contains("-join"))
+           || (line.Contains("[-1..") && line.Contains("-join"))
+           || line.Contains("-bxor");
+
+    // The hidden text only matters when it is run: on the same line, or later through the variable that holds it.
+    private static bool RunsAssembledCommand(string source)
+    {
+        var lines = SplitLines(source);
+        var names = new List<string>();
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim().ToLowerInvariant();
+            if (!BuildsHiddenString(line)) continue;
+            if (ContainsAny(line, InlineInvokeTokens)) return true;
+            var target = AssignmentTarget.Match(line);
+            if (target.Success) names.Add(target.Groups[1].Value);
+        }
+        if (names.Count == 0) return false;
+        var lower = source.ToLowerInvariant();
+        foreach (var name in names)
+        {
+            var variable = System.Text.RegularExpressions.Regex.Escape("$" + name) + @"(?![a-z0-9_:])";
+            var invoked = new System.Text.RegularExpressions.Regex(
+                @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+            try { if (invoked.IsMatch(lower)) return true; } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+        }
+        return false;
+    }
 
     private static readonly System.Text.RegularExpressions.Regex DdeFormula = new(
         @"(?:^|[,;\t])\s*""?[=+\-@][^\r\n,;\t]*?[a-z0-9_.]+\|\s*'[^'\r\n]*'\s*![a-z0-9$]+",

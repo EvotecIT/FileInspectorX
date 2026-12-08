@@ -73,24 +73,15 @@ public static partial class FileInspector
                 DateTimeOffset? verifiedSigningTime = null;
 #if NET8_0_OR_GREATER
                 try {
-                    if (signer != null) {
-                        foreach (var ua in signer.UnsignedAttributes) {
-                            if (ua.Oid?.Value != "1.3.6.1.4.1.311.3.3.1" || ua.Values.Count == 0) continue;
-                            if (System.Security.Cryptography.Pkcs.Rfc3161TimestampToken.TryDecode(ua.Values[0].RawData, out var token, out _)) {
-                                res.Flags |= ContentFlags.PeAuthenticodeHasTimestamp;
-                                ai.TimestampPresent = true;
-                                ai.TimestampTime = token.TokenInfo.Timestamp;
-                                X509Certificate2? tsaCertificate = null;
-                                bool tokenValid = false;
-                                try { tokenValid = token.VerifySignatureForSignerInfo(signer, out tsaCertificate, cms.Certificates); } catch { }
-                                if (tsaCertificate != null) {
-                                    ai.TimestampAuthority = tsaCertificate.Subject;
-                                    try { ai.TimestampAuthorityCN = tsaCertificate.GetNameInfo(X509NameType.SimpleName, false); } catch { }
-                                }
-                                if (tokenValid) verifiedSigningTime = token.TokenInfo.Timestamp;
-                            }
-                            break;
+                    if (signer != null && TryReadRfc3161Timestamp(signer, out var timestamp, out var tsaCertificate, out var timestampVerified)) {
+                        res.Flags |= ContentFlags.PeAuthenticodeHasTimestamp;
+                        ai.TimestampPresent = true;
+                        ai.TimestampTime = timestamp;
+                        if (tsaCertificate != null) {
+                            ai.TimestampAuthority = tsaCertificate.Subject;
+                            try { ai.TimestampAuthorityCN = tsaCertificate.GetNameInfo(X509NameType.SimpleName, false); } catch { }
                         }
+                        if (timestampVerified) verifiedSigningTime = timestamp;
                     }
                 } catch { }
 #endif
@@ -129,6 +120,44 @@ public static partial class FileInspector
             res.Authenticode = ai;
         } catch { }
     }
+
+#if NET8_0_OR_GREATER
+    // RFC 3161 timestamp token stored as an unsigned attribute of the Authenticode signer. It counts as verified when the
+    // token's own signature is valid and its message imprint is the hash of this signer's signature.
+    private static bool TryReadRfc3161Timestamp(System.Security.Cryptography.Pkcs.SignerInfo signer, out DateTimeOffset timestamp,
+        out X509Certificate2? tsaCertificate, out bool verified)
+    {
+        timestamp = default; tsaCertificate = null; verified = false;
+        foreach (var attribute in signer.UnsignedAttributes)
+        {
+            if (attribute.Oid?.Value != "1.3.6.1.4.1.311.3.3.1" || attribute.Values.Count == 0) continue;
+            var token = new System.Security.Cryptography.Pkcs.SignedCms();
+            token.Decode(attribute.Values[0].RawData);
+            if (!System.Security.Cryptography.Pkcs.Rfc3161TimestampTokenInfo.TryDecode(token.ContentInfo.Content, out var info, out _)) return false;
+            timestamp = info.Timestamp;
+            tsaCertificate = token.SignerInfos.Count > 0 ? token.SignerInfos[0].Certificate : null;
+            var hashName = info.HashAlgorithmId.Value switch
+            {
+                "1.3.14.3.2.26" => HashAlgorithmName.SHA1,
+                "2.16.840.1.101.3.4.2.1" => HashAlgorithmName.SHA256,
+                "2.16.840.1.101.3.4.2.2" => HashAlgorithmName.SHA384,
+                "2.16.840.1.101.3.4.2.3" => HashAlgorithmName.SHA512,
+                _ => default
+            };
+            if (hashName == default) return true;
+            try
+            {
+                token.CheckSignature(true);
+                using var hash = IncrementalHash.CreateHash(hashName);
+                hash.AppendData(signer.GetSignature());
+                verified = hash.GetHashAndReset().AsSpan().SequenceEqual(info.GetMessageHash().Span);
+            }
+            catch (CryptographicException) { }
+            return true;
+        }
+        return false;
+    }
+#endif
 
     private static void FillCertFields(X509Certificate2 certificate, AuthenticodeInfo info)
     {

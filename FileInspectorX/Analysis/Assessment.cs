@@ -647,7 +647,8 @@ public static partial class FileInspector
     }
 
     private static bool IsViewerOpenedTextExtension(string ext)
-        => ext is "txt" or "log" or "xml" or "csv" or "tsv" or "md" or "json" or "atom" or "rss" or "manifest" or "ini" or "cfg" or "conf" or "yml" or "yaml";
+        => ext is "txt" or "log" or "xml" or "csv" or "tsv" or "md" or "json" or "atom" or "rss" or "manifest" or "ini" or "cfg" or "conf" or "yml" or "yaml"
+           or "html" or "htm" or "csproj" or "props" or "targets" or "nuspec" or "resx" or "config";
 
     private static bool IsTextScriptExtension(string? ext)
         => (ext ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant() is "ps1" or "psm1" or "psd1" or "js" or "vbs" or "rb" or "py" or "lua" or "sh" or "bat" or "cmd" or "wsf";
