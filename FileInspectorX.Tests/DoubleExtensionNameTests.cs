@@ -71,6 +71,27 @@ public class DoubleExtensionNameTests
         }
     }
 
+    [Fact]
+    public async Task AnalyzeFilesAsync_DeclaredFileName_DoesNotRenameEachFile()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FileInspectorX-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var path = Path.Combine(directory.FullName, "invoice.pdf.exe");
+            File.WriteAllBytes(path, TestHelpers.CreateMinimalPe());
+
+            var results = new List<FileAnalysis>();
+            await foreach (var item in FileInspector.AnalyzeFilesAsync(new[] { path }, new FileInspector.DetectionOptions { DeclaredFileName = "package.zip" }))
+                results.Add(item);
+
+            Assert.True(Assert.Single(results).NameIssues.HasFlag(NameIssues.DoubleExtension));
+        }
+        finally
+        {
+            try { directory.Delete(true); } catch { }
+        }
+    }
+
     [Theory]
     [InlineData("report.final.csv")]
     [InlineData("Contoso.Agent.2.4.1.msi")]

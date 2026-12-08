@@ -46,7 +46,7 @@ public static partial class FileInspector {
         IEnumerable<string> paths,
         DetectionOptions? options = null,
         [EnumeratorCancellation] CancellationToken ct = default) {
-        options = InspectionOperation.Capture(options);
+        options = InspectionOperation.Capture(options).CopyForAnotherFile();
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, options.CancellationToken);
         options.CancellationToken = operation.Token;
         operation.Token.ThrowIfCancellationRequested();
