@@ -33,9 +33,12 @@ public static partial class FileInspector
                 var dot0 = baseNoExt.LastIndexOf('.');
                 if (dot0 > 0)
                 {
-                    // Only flag multiple dots when the extra segment looks like an embedded extension,
-                    // not a benign dotted product/version name such as Foo.Bar_1.2.3_x64.msi.
-                    if (!LooksLikeBenignVersionedName(baseNoExt) &&
+                    // Only flag multiple dots when the segment before the extension is itself a file extension
+                    // (report.pdf.exe), not a dotted product, version or label (Contoso.Agent.2.4.1.msi, report.final.csv).
+                    var inner = baseNoExt.Substring(dot0 + 1);
+                    if (LooksLikeEmbeddedExtensionToken(inner) &&
+                        !IsCompoundArchiveExtension(inner, ext) &&
+                        !LooksLikeBenignVersionedName(baseNoExt) &&
                         !LooksLikeCrashDumpArtifactName(baseNoExt, ext))
                         issues |= NameIssues.DoubleExtension;
                 }
@@ -77,6 +80,10 @@ public static partial class FileInspector
         if (MimeMaps.Default.ContainsKey(key)) return true;
         return ExtraMime.Crypto.ContainsKey(key);
     }
+
+    private static bool IsCompoundArchiveExtension(string inner, string ext)
+        => inner.Equals("tar", StringComparison.OrdinalIgnoreCase) &&
+           ext is "gz" or "bz2" or "xz" or "zst" or "lz" or "lzma" or "z";
 
     private static bool IsVersionLikeNameToken(string segment)
     {
