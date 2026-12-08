@@ -95,6 +95,6 @@ internal sealed partial class ReportReadContext
         _nestedReports++;
         using var stream = new MemoryStream(bytes, writable: false);
         return FileInspector.AnalyzeReportSnapshot(stream, FileInspector.ReportHash(bytes), FileInspector.DisplayFileName(name),
-            _detection.Copy(), _options, this, parentDepth + 1);
+            _detection.CopyForAnotherFile(), _options, this, parentDepth + 1);
     }
 }

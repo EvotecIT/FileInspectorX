@@ -17,6 +17,14 @@ public static partial class FileInspector
 
         internal DetectionOptions Copy() => (DetectionOptions)MemberwiseClone();
 
+        // Options for a different file (a directory entry or a nested report): the declared name belongs to the root file only.
+        internal DetectionOptions CopyForAnotherFile()
+        {
+            var copy = Copy();
+            copy.DeclaredFileName = null;
+            return copy;
+        }
+
         /// <summary>When true, computes a SHA-256 hash of the full stream/file and exposes it on <see cref="ContentTypeDetectionResult.Sha256Hex"/>.</summary>
         public bool ComputeSha256 { get; set; } = false;
         /// <summary>When &gt; 0, captures the first N bytes of the header as uppercase hex into <see cref="ContentTypeDetectionResult.MagicHeaderHex"/>.</summary>

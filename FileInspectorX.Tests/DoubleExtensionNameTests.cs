@@ -28,11 +28,15 @@ public class DoubleExtensionNameTests
         }
     }
 
-    [Fact]
-    public void Inspect_ExecutableBehindDocumentExtension_IsNotAllowed()
+    [Theory]
+    [InlineData("Q4-report.pdf.exe")]
+    [InlineData("Invoice.Pdf.exe")]
+    [InlineData("statement.rtf.exe")]
+    [InlineData("message.eml.exe")]
+    public void Inspect_ExecutableBehindDocumentExtension_IsNotAllowed(string name)
     {
         var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FileInspectorX-" + Guid.NewGuid().ToString("N")));
-        var path = Path.Combine(directory.FullName, "Q4-report.pdf.exe");
+        var path = Path.Combine(directory.FullName, name);
         try
         {
             File.WriteAllBytes(path, TestHelpers.CreateMinimalPe());
@@ -41,6 +45,25 @@ public class DoubleExtensionNameTests
 
             Assert.Contains("Name.DisguisedExecutable", assessment.Codes);
             Assert.NotEqual(AssessmentDecision.Allow, assessment.Decision);
+        }
+        finally
+        {
+            try { directory.Delete(true); } catch { }
+        }
+    }
+
+    // The declared name describes the root file only; other files keep their own names.
+    [Fact]
+    public void AnalyzeDirectory_DeclaredFileName_DoesNotRenameEachFile()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FileInspectorX-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory.FullName, "invoice.pdf.exe"), TestHelpers.CreateMinimalPe());
+
+            var analysis = Assert.Single(FileInspector.AnalyzeDirectory(directory.FullName, options: new FileInspector.DetectionOptions { DeclaredFileName = "package.zip" }));
+
+            Assert.True(analysis.NameIssues.HasFlag(NameIssues.DoubleExtension));
         }
         finally
         {
