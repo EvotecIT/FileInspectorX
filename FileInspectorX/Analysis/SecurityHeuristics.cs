@@ -789,9 +789,10 @@ internal static partial class SecurityHeuristics
         return count;
     }
 
-    // Text handed to iex or Invoke-Expression through a pipeline, or as the command's argument.
+    // Text handed to iex or Invoke-Expression through a pipeline, or as the argument of a command that starts a
+    // statement, block or subexpression.
     private static readonly System.Text.RegularExpressions.Regex EvaluatesPipeline = new(
-        @"\|\s*(?:iex|invoke-expression)\b|^\s*(?:iex|invoke-expression)\b",
+        @"(?:^|[|{(])\s*(?:iex|invoke-expression)\b",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
     // Hostile input can assign the hidden text to many names; past this many, new names are not followed.
@@ -852,7 +853,7 @@ internal static partial class SecurityHeuristics
             bool powerShell = name.StartsWith("$", StringComparison.Ordinal);
             var variable = (powerShell ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
             var invoked = powerShell
-                ? @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)"
+                ? @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)""?" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)"
                 : @"(?:\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable;
             var options = System.Text.RegularExpressions.RegexOptions.CultureInvariant;
             Invoked = new System.Text.RegularExpressions.Regex(invoked, options, TimeSpan.FromMilliseconds(250));

@@ -135,6 +135,8 @@ public class ScriptDetectionTests
     [InlineData("build.log", "param([string]$x)\r\n$c = [char[]](73,69,88) -join ''\r\n& $c ('Write-Host hi')\r\n")]
     [InlineData("derived-one-line.ps1", "$a = [char[]](73,69,88) -join ''\r\n$b = $a.Trim(); & $b 'Write-Host hi'\r\n")]
     [InlineData("apostrophe.ps1", "$a = [char[]](119,104,111,97,109,105) -join ''\r\n$b = \"# it's fine`n$a\"\r\niex $b\r\n")]
+    [InlineData("block.ps1", "$a = [char[]](119,104,111,97,109,105) -join ''\r\nif ($true) { iex \"$a\" }\r\n")]
+    [InlineData("quoted-call.ps1", "$a = [char[]](119,104,111,97,109,105) -join ''\r\n& \"$a\"\r\n")]
     [InlineData("xor.ps1", "$k=0x5A;$b=[Convert]::FromBase64String('ExMT');$d=$b|%{$_ -bxor $k};[Text.Encoding]::ASCII.GetString($d)|iex\r\n")]
     public void Inspect_ScriptThatRunsAnAssembledCommand_IsNotAllowed(string name, string content)
     {
