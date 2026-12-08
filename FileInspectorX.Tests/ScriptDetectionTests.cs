@@ -175,6 +175,15 @@ public class ScriptDetectionTests
         Assert.Contains("Script.DownloadExecute", analysis.Assessment.Codes);
     }
 
+    [Fact]
+    public void Inspect_DotNetProgramHostingPowerShellWithHugeString_StopsAtTextLimit()
+    {
+        var analysis = InspectBytes("UpdateHelper.exe", CreateDotNetPe("System.Management.Automation", new string('x', 2 * 1024 * 1024)));
+
+        Assert.False(analysis.AnalysisComplete);
+        Assert.Contains("pe:powershell-host-scan-limited", analysis.AnalysisIssues ?? Array.Empty<string>());
+    }
+
     // A real #US entry: compressed byte length (0x81 0x01 for 257 bytes), UTF-16 text, then a terminal byte.
     [Fact]
     public void Inspect_DotNetProgramHostingPowerShell_ReadsUserStringWithLengthPrefix()

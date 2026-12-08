@@ -41,13 +41,23 @@ public static partial class FileInspector
             if (!findings.Contains("dotnet:powershell-host")) findings.Add("dotnet:powershell-host");
 
             var text = new StringBuilder();
-            foreach (var value in ExtractUtf16Strings(buf, n, minChars: 6))
+            // Every string and every decoded run counts against one text budget, checked before it is appended or decoded.
+            foreach (var extracted in ExtractUtf16Strings(buf, n, minChars: 6, maxChars: PowerShellHostTextCap))
             {
-                if (text.Length >= PowerShellHostTextCap) { truncated = true; break; }
+                var remaining = PowerShellHostTextCap - text.Length;
+                if (remaining <= 0) { truncated = true; break; }
+                var value = extracted.Length > remaining ? extracted.Substring(0, remaining) : extracted;
+                if (value.Length < extracted.Length) truncated = true;
                 text.AppendLine(value);
                 var decodedRuns = DecodeBase64Runs(value, out var timedOut);
-                foreach (var decoded in decodedRuns) text.AppendLine(decoded);
                 if (timedOut) truncated = true;
+                foreach (var decoded in decodedRuns)
+                {
+                    remaining = PowerShellHostTextCap - text.Length;
+                    if (remaining <= 0) { truncated = true; break; }
+                    if (decoded.Length > remaining) truncated = true;
+                    text.AppendLine(decoded.Length > remaining ? decoded.Substring(0, remaining) : decoded);
+                }
             }
 
             foreach (var finding in SecurityHeuristics.AssessScriptFromText(text.ToString(), declaredExt: null, includeSecrets: false))
@@ -102,7 +112,7 @@ public static partial class FileInspector
     }
 
     // Printable UTF-16LE runs at either byte alignment, as stored in the #US heap.
-    private static IEnumerable<string> ExtractUtf16Strings(byte[] buf, int length, int minChars)
+    private static IEnumerable<string> ExtractUtf16Strings(byte[] buf, int length, int minChars, int maxChars)
     {
         var current = new StringBuilder();
         for (int alignment = 0; alignment < 2; alignment++)
@@ -115,6 +125,7 @@ public static partial class FileInspector
                 if (c is >= ' ' and <= '~' or '\t' or '\r' or '\n' or >= '\u00A0' and <= '\u024F')
                 {
                     current.Append(c);
+                    if (current.Length >= maxChars) { yield return current.ToString(); current.Clear(); }
                     continue;
                 }
                 if (current.Length >= minChars) yield return current.ToString();
