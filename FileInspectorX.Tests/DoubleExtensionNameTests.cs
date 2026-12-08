@@ -71,6 +71,7 @@ public class DoubleExtensionNameTests
         }
     }
 
+#if NET8_0_OR_GREATER
     [Fact]
     public async Task AnalyzeFilesAsync_DeclaredFileName_DoesNotRenameEachFile()
     {
@@ -91,6 +92,7 @@ public class DoubleExtensionNameTests
             try { directory.Delete(true); } catch { }
         }
     }
+#endif
 
     [Theory]
     [InlineData("report.final.csv")]
