@@ -493,8 +493,8 @@ public static partial class FileInspector
 
             // A disguise needs a harmless-looking name: a .bat read as PowerShell or an .exe named .cmd hides nothing.
             // Script text in a log, feed or data file opens in a viewer; its content findings still count.
-            var declaredTypeExt = System.IO.Path.GetExtension(a.SourceFileName ?? string.Empty).TrimStart('.').ToLowerInvariant();
-            bool scriptTextInViewerFile = IsViewerOpenedTextExtension(declaredTypeExt) && IsTextScriptExtension(detectedExt);
+            var declaredTypeExt = System.IO.Path.GetExtension(a.SourceFileName ?? string.Empty).TrimStart('.');
+            bool scriptTextInViewerFile = IsViewerOpenedTextExtension(declaredTypeExt.ToLowerInvariant()) && IsTextScriptExtension(detectedExt);
             if (mismatch && detectedDangerous && !DangerousExtensions.IsDangerous(declaredTypeExt) && !scriptTextInViewerFile)
             {
                 Add("Type.DangerousMismatch", 30);

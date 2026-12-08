@@ -727,24 +727,45 @@ internal static partial class SecurityHeuristics
         return false;
     }
     // Batch files run a downloaded program by naming it on a later line ("%PUBLIC%\\a.exe" or "call a.exe").
+    // The program has to be the whole first word: a.exe.old is another file.
     private static bool RunsDownloadedFile(string source)
     {
-        var targets = new List<string>();
+        var targets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var raw in SplitLines(source))
         {
             var line = raw.Trim().ToLowerInvariant();
             if (line.Length == 0) continue;
-            var command = line.StartsWith("call ", StringComparison.Ordinal) ? line.Substring(5).TrimStart() : line;
-            command = command.TrimStart('"');
-            foreach (var target in targets)
-                if (command.StartsWith(target, StringComparison.Ordinal)) return true;
+            var words = SplitCommandLine(line);
+            if (words.Count == 0) continue;
+            var command = words[0] == "call" && words.Count > 1 ? words[1] : words[0];
+            if (targets.Contains(command)) return true;
             bool download = (line.Contains("bitsadmin") && line.Contains("/transfer")) || (line.Contains("certutil") && line.Contains("-urlcache"));
             if (!download) continue;
-            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            var destination = parts[parts.Length - 1].Trim('"');
+            var destination = words[words.Count - 1];
             if (destination.Length > 3 && !destination.Contains("://")) targets.Add(destination);
         }
         return false;
+    }
+
+    // Words of a command line. Double quotes keep spaces inside one word and are dropped.
+    private static List<string> SplitCommandLine(string line)
+    {
+        var words = new List<string>();
+        var word = new System.Text.StringBuilder();
+        bool quoted = false, inWord = false;
+        foreach (var c in line)
+        {
+            if (c == '"') { quoted = !quoted; inWord = true; continue; }
+            if (!quoted && (c == ' ' || c == '\t'))
+            {
+                if (inWord) { words.Add(word.ToString()); word.Clear(); inWord = false; }
+                continue;
+            }
+            word.Append(c);
+            inWord = true;
+        }
+        if (inWord) words.Add(word.ToString());
+        return words;
     }
 
     private static readonly string[] InlineInvokeTokens = { "~iex", "invoke-expression", ".invoke(", "~execute(", "~execute ", "~executeglobal", "~eval(" };
@@ -768,40 +789,101 @@ internal static partial class SecurityHeuristics
     }
 
     // The hidden text only matters when it is run: on the same line, or later through the variable that holds it.
+    // Lines are read in order, so a variable that is given another value before it runs no longer counts.
     private static bool RunsAssembledCommand(string source)
     {
-        var lines = SplitLines(source);
-        var names = new List<string>();
-        foreach (var raw in lines)
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in SplitLines(source))
         {
             var line = raw.Trim().ToLowerInvariant();
-            if (!BuildsHiddenString(line)) continue;
-            if (ContainsAny(line, InlineInvokeTokens)) return true;
+            if (line.Length == 0) continue;
+            bool builds = BuildsHiddenString(line);
+            if (builds && ContainsAny(line, InlineInvokeTokens)) return true;
+            foreach (var name in names)
+                if (InvokesVariable(line, name)) return true;
             var target = AssignmentTarget.Match(line);
-            if (target.Success) names.Add(target.Groups[1].Value);
-        }
-        if (names.Count == 0) return false;
-        var lower = source.ToLowerInvariant();
-        foreach (var name in names)
-        {
-            var variable = (name.StartsWith("$", StringComparison.Ordinal) ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
-            var invoked = new System.Text.RegularExpressions.Regex(
-                @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*|\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)",
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
-            try { if (invoked.IsMatch(lower)) return true; } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+            if (!target.Success) continue;
+            if (builds) names.Add(target.Groups[1].Value);
+            else names.Remove(target.Groups[1].Value);
         }
         return false;
     }
 
+    // PowerShell runs a variable with & $name, iex or Invoke-Expression; VBScript with Execute, ExecuteGlobal or Eval.
+    // In VBScript & joins strings, so it is a call only in front of a PowerShell variable.
+    private static bool InvokesVariable(string line, string name)
+    {
+        bool powerShell = name.StartsWith("$", StringComparison.Ordinal);
+        var variable = (powerShell ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
+        var pattern = powerShell
+            ? @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)"
+            : @"(?:\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable;
+        try
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch(line, pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return false; }
+    }
+
     private static readonly System.Text.RegularExpressions.Regex DdeFormula = new(
-        @"(?:^|[,;\t])\s*""?[=+\-@][^\r\n,;\t]*?[a-z0-9_.]+\|\s*'[^'\r\n]*'\s*![a-z0-9$]+",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        @"^[=+\-@][^\r\n]*?[a-z0-9_.]+\|\s*'[^'\r\n]*'\s*![a-z0-9$]+",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(250));
 
     private static readonly System.Text.RegularExpressions.Regex ExternalFormula = new(
-        @"(?:^|[,;\t])\s*""?[=+\-@]\s*(?:hyperlink|webservice|importxml|importdata|importhtml|importfeed)\s*\(",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        @"^[=+\-@]\s*(?:hyperlink|webservice|importxml|importdata|importhtml|importfeed)\s*\(",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(250));
+
+    // Cells of a CSV or TSV file. A quoted cell keeps its separators and line breaks, and "" inside it is one quote.
+    private static IEnumerable<string> ReadDelimitedCells(string source)
+    {
+        var cell = new System.Text.StringBuilder();
+        bool quoted = false, atStart = true;
+        for (int i = 0; i < source.Length; i++)
+        {
+            char c = source[i];
+            if (quoted)
+            {
+                if (c != '"') cell.Append(c);
+                else if (i + 1 < source.Length && source[i + 1] == '"') { cell.Append('"'); i++; }
+                else quoted = false;
+                continue;
+            }
+            if (c is ',' or ';' or '\t' or '\r' or '\n')
+            {
+                if (cell.Length > 0) yield return cell.ToString();
+                cell.Clear();
+                atStart = true;
+                continue;
+            }
+            if (atStart && c == ' ') continue;
+            if (atStart && c == '"') { quoted = true; atStart = false; continue; }
+            cell.Append(c);
+            atStart = false;
+        }
+        if (cell.Length > 0) yield return cell.ToString();
+    }
+
+    // Contents of each <element> or <element attribute="..."> up to its closing tag.
+    private static IEnumerable<string> ReadXmlElements(string lower, string element)
+    {
+        int position = 0;
+        while (position < lower.Length)
+        {
+            int start = lower.IndexOf("<" + element, position, StringComparison.Ordinal);
+            if (start < 0) yield break;
+            int after = start + element.Length + 1;
+            if (after >= lower.Length) yield break;
+            if (lower[after] != '>' && !char.IsWhiteSpace(lower[after])) { position = after; continue; }
+            int open = lower.IndexOf('>', after);
+            if (open < 0) yield break;
+            int end = lower.IndexOf("</" + element + ">", open + 1, StringComparison.Ordinal);
+            if (end < 0) yield break;
+            yield return lower.Substring(open + 1, end - open - 1);
+            position = end;
+        }
+    }
 
     private static readonly string[] TaskLaunchHosts = { "powershell", "pwsh", "cmd.exe", "cmd ", "mshta", "wscript", "cscript", "rundll32", "regsvr32" };
 
@@ -827,19 +909,29 @@ internal static partial class SecurityHeuristics
         if (declaredExt is "csv" or "tsv")
         {
             bool dde = false, external = false;
-            try { dde = DdeFormula.IsMatch(source); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
-            try { external = ExternalFormula.IsMatch(source); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+            foreach (var raw in ReadDelimitedCells(source))
+            {
+                var cell = raw.TrimStart();
+                if (cell.Length == 0 || cell[0] is not ('=' or '+' or '-' or '@')) continue;
+                try { dde |= DdeFormula.IsMatch(cell); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+                try { external |= ExternalFormula.IsMatch(cell); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+                if (dde && external) break;
+            }
             if (dde) yield return "csv:dde-formula";
             if (external) yield return "csv:external-formula";
         }
 
-        // Scheduled task definition: the Exec action is what Windows runs at the trigger.
-        if (lower.Contains("schemas.microsoft.com/windows/2004/02/mit/task") && lower.Contains("<exec>"))
+        // Scheduled task definition: each Exec action is what Windows runs at the trigger.
+        if (lower.Contains("schemas.microsoft.com/windows/2004/02/mit/task"))
         {
-            var command = ReadXmlElementText(lower, "command");
-            var arguments = ReadXmlElementText(lower, "arguments");
-            if (ContainsAny(command, TaskLaunchHosts) && ContainsAny(arguments, TaskLaunchArguments))
-                yield return "task:script-launch";
+            foreach (var action in ReadXmlElements(lower, "exec"))
+            {
+                if (ContainsAny(ReadXmlElementText(action, "command"), TaskLaunchHosts) && ContainsAny(ReadXmlElementText(action, "arguments"), TaskLaunchArguments))
+                {
+                    yield return "task:script-launch";
+                    break;
+                }
+            }
         }
     }
 
