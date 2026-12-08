@@ -45,7 +45,7 @@ public class MsiAuthenticodeTests
             File.WriteAllBytes(path, bytes);
             var options = Options();
             if (modifySignature)
-                options.Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = 512 };
+                options.Settings = options.Settings! with { DetectionReadBudgetBytes = 512 };
             var result = FileInspector.Analyze(path, options);
             var signature = Assert.IsType<AuthenticodeInfo>(result.Authenticode);
             Assert.True(signature.Present);
@@ -63,7 +63,7 @@ public class MsiAuthenticodeTests
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
         var options = Options();
         options.IncludeAuthenticode = false;
-        options.Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = 512 };
+        options.Settings = options.Settings! with { DetectionReadBudgetBytes = 512 };
         var result = FileInspector.Analyze(FixturePath(), options);
 
         Assert.Equal("msi", result.Detection?.Extension);
@@ -83,6 +83,7 @@ public class MsiAuthenticodeTests
         IncludeAuthenticode = true,
         OfflineCertificateValidation = true,
         IncludeAssessment = true,
-        IncludePermissions = false
+        IncludePermissions = false,
+        Settings = InspectionSettings.CaptureDefaults() with { VerifyAuthenticodeWithWinTrust = true }
     };
 }

@@ -27,6 +27,7 @@ public class MsiInstallerMetadataTests
                 IncludePermissions = false,
                 Settings = InspectionSettings.CaptureDefaults() with
                 {
+                    VerifyAuthenticodeWithWinTrust = true,
                     EnableMsiSummaryInfo = true,
                     EnableMsiCustomActions = true
                 }
