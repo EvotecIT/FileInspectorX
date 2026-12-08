@@ -113,7 +113,7 @@ internal static partial class SecurityHeuristics
             // Fetching content and starting it, possibly on different lines.
             // Text, markup and data files describe commands (readmes, docs, feeds, reports); only scripts and embedded script text run them.
             bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "txt" or "log" or "rtf" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
-            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && ContainsAny(lower, ExecuteTokens))
+            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower)))
                 findings.Add("script:download-execute");
 
             // Network paths and share mappings (UNC, net use, PSDrive)
@@ -683,10 +683,18 @@ internal static partial class SecurityHeuristics
     // Shared with the rule catalog so both passes recognise the same download forms.
     internal static readonly string[] WebDownloadTokens = { "invoke-webrequest", "invoke-restmethod", "downloadstring(", "downloadfile(", "downloaddata(", "net.webclient", "~iwr", "~irm" };
 
+    // Run and Exec launch programs only on a shell object; elsewhere (RegExp.exec, app.run) they are ordinary methods.
+    private static readonly string[] ShellObjectTokens = { "wscript.shell", "shell.application" };
+
+    private static readonly string[] ShellLaunchTokens = { ".run ", ".run(", ".exec(", ".exec " };
+
+    private static bool RunsThroughShellObject(string lower)
+        => ContainsAny(lower, ShellObjectTokens) && ContainsAny(lower, ShellLaunchTokens);
+
     private static readonly string[] DownloadFindingCodes = { "ps:web-dl", "script:bitsadmin-transfer", "script:certutil-download", "script:com-download" };
 
     // Starting what was fetched: expression execution, process start, COM Run/Exec, or batch start.
-    private static readonly string[] ExecuteTokens = { "invoke-expression", "~iex", "start-process", "invoke-item", "shellexecute", ".run ", ".run(", ".exec(", "~start \"", "~start /", "~start %", "& $env:", "& \"$env:" };
+    private static readonly string[] ExecuteTokens = { "invoke-expression", "~iex", "start-process", "invoke-item", "shellexecute", "~start \"", "~start /", "~start %", "& $env:", "& \"$env:" };
 
     private static string ReadTextHead(InspectionInput input, int budget)
     {

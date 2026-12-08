@@ -19,6 +19,14 @@ public class ScriptDetectionTests
     }
 
     [Fact]
+    public void Inspect_ScriptParsingDownloadedTextWithRegex_IsNotDownloadExecute()
+    {
+        var analysis = InspectText("check-version.js", "var x = new ActiveXObject(\"MSXML2.XMLHTTP\");\r\nx.open(\"GET\", \"http://203.0.113.7/p/version.txt\", false);\r\nx.send();\r\nvar m = /version=(\\d+)/.exec(x.responseText);\r\nWScript.Echo(m ? m[1] : \"unknown\");\r\n");
+
+        Assert.DoesNotContain("Script.DownloadExecute", analysis.Assessment!.Codes);
+    }
+
+    [Fact]
     public void Inspect_PowerShellDownloadString_IsNotLabelledLua()
     {
         var analysis = InspectText("get.ps1", "$t = (New-Object Net.WebClient).DownloadString('http://203.0.113.7/p')\r\n");
