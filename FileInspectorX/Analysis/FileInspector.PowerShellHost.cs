@@ -12,7 +12,7 @@ public static partial class FileInspector
     // judged by the script it carries.
     private static void AnalyzePowerShellHost(InspectionInput input, FileAnalysis res)
     {
-        if ((res.Flags & ContentFlags.PeIsDotNet) == 0) return;
+        if ((res.Flags & ContentFlags.PeIsDotNet) == 0 || !OperationSettings.SecurityScanScripts) return;
         try
         {
             byte[] buf;

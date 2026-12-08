@@ -684,7 +684,7 @@ internal static partial class SecurityHeuristics
     internal static readonly string[] WebDownloadTokens = { "invoke-webrequest", "invoke-restmethod", "downloadstring(", "downloadfile(", "downloaddata(", "net.webclient", "~iwr", "~irm" };
 
     // Run and Exec launch programs only on a shell object; elsewhere (RegExp.exec, app.run) they are ordinary methods.
-    private const string ShellObjectPattern = @"(?:(?:new\s+activexobject|(?:wscript\.)?createobject)\s*\(\s*[""'](?:wscript\.shell|shell\.application)[""']\s*\)|new-object\s+-comobject\s+[""']?(?:wscript\.shell|shell\.application)\b)";
+    private const string ShellObjectPattern = @"(?:(?:new\s+activexobject|(?:wscript\.)?createobject)\s*\(\s*[""'](?:wscript\.shell|shell\.application)[""']\s*\)|new-object\s+-comobject\s+(?:[""'](?:wscript\.shell|shell\.application)[""']|(?:wscript\.shell|shell\.application)\b))";
 
     private static readonly System.Text.RegularExpressions.Regex DirectShellLaunch = new(
         @"\(?\s*" + ShellObjectPattern + @"\s*\)?\s*\.\s*(?:run|exec|shellexecute)\b",
