@@ -133,6 +133,7 @@ public class ScriptDetectionTests
     [InlineData("one-line.ps1", "$c = [char[]](73,69,88) -join ''; & $c 'Write-Host hi'\r\n")]
     [InlineData("trimmed.ps1", "$s = [char[]](73,69,88) -join ''\r\n$s = $s.Trim()\r\n& $s 'Write-Host hi'\r\n")]
     [InlineData("build.log", "param([string]$x)\r\n$c = [char[]](73,69,88) -join ''\r\n& $c ('Write-Host hi')\r\n")]
+    [InlineData("derived-one-line.ps1", "$a = [char[]](73,69,88) -join ''\r\n$b = $a.Trim(); & $b 'Write-Host hi'\r\n")]
     [InlineData("xor.ps1", "$k=0x5A;$b=[Convert]::FromBase64String('ExMT');$d=$b|%{$_ -bxor $k};[Text.Encoding]::ASCII.GetString($d)|iex\r\n")]
     public void Inspect_ScriptThatRunsAnAssembledCommand_IsNotAllowed(string name, string content)
     {
@@ -145,6 +146,8 @@ public class ScriptDetectionTests
     [Theory]
     [InlineData("reassigned.ps1", "$s = [char[]](65,66,67) -join ''\r\n$s = 'Write-Host'\r\n& $s hi\r\n")]
     [InlineData("label.vbs", "s = Chr(65) & Chr(66) & Chr(67)\r\nx = \"prefix\" & s\r\nWScript.Echo x\r\n")]
+    [InlineData("print.ps1", "$c = 'Write-Output'\r\n$c = & $c ([char[]](65,66,67) -join '')\r\n")]
+    [InlineData("comment.ps1", "$s = [char[]](73,69,88) -join ''\r\n$next = 'Write-Host' # $s\r\n& $next hi\r\n")]
     public void Inspect_AssembledStringThatIsNotRun_IsNotObfuscatedExecution(string name, string content)
     {
         var assessment = InspectText(name, content).Assessment!;

@@ -789,9 +789,12 @@ internal static partial class SecurityHeuristics
         return count;
     }
 
-    // The hidden text only matters when it is run: on the same line, or later through the variable that holds it.
-    // Lines are read in order. A variable keeps the hidden text while it is assigned values derived from it
-    // ($s = $s.Trim()) and loses it when it is given anything else.
+    private static readonly string[] PipelineInvokeTokens = { "~iex", "invoke-expression" };
+
+    // The hidden text only matters when it is run: in the statement that builds it, or later through a variable.
+    // Statements are read in order. A variable keeps the hidden text while it is assigned values derived from it
+    // ($s = $s.Trim()) and loses it when it is given anything else. The right-hand side of an assignment is
+    // checked against the bindings from before that assignment.
     private static bool RunsAssembledCommand(string source)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -799,21 +802,71 @@ internal static partial class SecurityHeuristics
         {
             var line = raw.Trim().ToLowerInvariant();
             if (line.Length == 0) continue;
-            bool builds = BuildsHiddenString(line);
-            if (builds && ContainsAny(line, InlineInvokeTokens)) return true;
-            var target = AssignmentTarget.Match(line);
-            if (target.Success && builds) names.Add(target.Groups[1].Value);
-            foreach (var name in names)
-                if (InvokesVariable(line, name)) return true;
-            if (!target.Success || builds) continue;
-            var value = line.Substring(target.Length);
-            bool derived = false;
-            foreach (var name in names)
-                if (MentionsVariable(value, name)) { derived = true; break; }
-            if (derived) names.Add(target.Groups[1].Value);
-            else names.Remove(target.Groups[1].Value);
+            foreach (var statement in SplitStatements(line))
+            {
+                bool builds = BuildsHiddenString(statement);
+                if (builds && ContainsAny(statement, InlineInvokeTokens)) return true;
+                var target = AssignmentTarget.Match(statement);
+                var value = target.Success ? statement.Substring(target.Length) : statement;
+                var evaluated = WithoutLiteralText(value);
+                bool derived = false;
+                foreach (var name in names)
+                {
+                    if (InvokesVariable(value, name)) return true;
+                    if (!MentionsVariable(evaluated, name)) continue;
+                    if (ContainsAny(value, PipelineInvokeTokens)) return true;
+                    derived = true;
+                }
+                if (!target.Success) continue;
+                if (builds || derived) names.Add(target.Groups[1].Value);
+                else names.Remove(target.Groups[1].Value);
+            }
         }
         return false;
+    }
+
+    // Statements of one script line, split at semicolons outside quotes, without the trailing comment
+    // (# in PowerShell, ' in VBScript, where only double quotes delimit strings).
+    private static IEnumerable<string> SplitStatements(string line)
+    {
+        bool powerShell = line.IndexOf('$') >= 0 || line.Contains("-join") || line.Contains("[char") || line.Contains("-bxor");
+        var current = new System.Text.StringBuilder();
+        char quote = '\0';
+        foreach (var c in line)
+        {
+            if (quote != '\0')
+            {
+                current.Append(c);
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '"' || (powerShell && c == '\'')) { quote = c; current.Append(c); continue; }
+            if (powerShell ? c == '#' : c == '\'') break;
+            if (c == ';')
+            {
+                var statement = current.ToString().Trim();
+                if (statement.Length > 0) yield return statement;
+                current.Clear();
+                continue;
+            }
+            current.Append(c);
+        }
+        var last = current.ToString().Trim();
+        if (last.Length > 0) yield return last;
+    }
+
+    // PowerShell does not expand variables inside single quotes.
+    private static string WithoutLiteralText(string text)
+    {
+        if (text.IndexOf('\'') < 0) return text;
+        var builder = new System.Text.StringBuilder(text.Length);
+        bool literal = false;
+        foreach (var c in text)
+        {
+            if (c == '\'') { literal = !literal; continue; }
+            if (!literal) builder.Append(c);
+        }
+        return builder.ToString();
     }
 
     private static string VariablePattern(string name)
