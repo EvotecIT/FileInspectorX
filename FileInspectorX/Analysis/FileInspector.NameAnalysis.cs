@@ -37,6 +37,7 @@ public static partial class FileInspector
                     // (report.pdf.exe), not a dotted product, version or label (Contoso.Agent.2.4.1.msi, report.final.csv).
                     var inner = baseNoExt.Substring(dot0 + 1);
                     if (LooksLikeEmbeddedExtensionToken(inner) &&
+                        !LooksLikeIdentifierSegment(inner) &&
                         !IsCompoundArchiveExtension(inner, ext) &&
                         !LooksLikeBenignVersionedName(baseNoExt) &&
                         !LooksLikeCrashDumpArtifactName(baseNoExt, ext))
@@ -80,6 +81,11 @@ public static partial class FileInspector
         if (MimeMaps.Default.ContainsKey(key)) return true;
         return ExtraMime.Crypto.ContainsKey(key);
     }
+
+    // Namespace-style segments (System.Net.Http.Json.dll, OfficeIMO.Html.dll, DbaClientX.SQLite.dll) are capitalised
+    // words; an extension used as a lure (report.pdf.exe, Invoice.PDF.exe) is lower- or upper-case.
+    private static bool LooksLikeIdentifierSegment(string segment)
+        => segment.Length > 1 && char.IsUpper(segment[0]) && segment.Skip(1).Any(char.IsLower);
 
     private static bool IsCompoundArchiveExtension(string inner, string ext)
         => inner.Equals("tar", StringComparison.OrdinalIgnoreCase) &&

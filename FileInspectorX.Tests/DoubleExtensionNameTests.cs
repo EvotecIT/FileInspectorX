@@ -52,6 +52,8 @@ public class DoubleExtensionNameTests
     [InlineData("report.final.csv")]
     [InlineData("Contoso.Agent.2.4.1.msi")]
     [InlineData("logs.tar.gz")]
+    [InlineData("System.Net.Http.Json.dll")]
+    [InlineData("DbaClientX.SQLite.dll")]
     public void Analyze_DottedNameWithoutEmbeddedExtension_IsNotDoubleExtension(string name)
     {
         var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "FileInspectorX-" + Guid.NewGuid().ToString("N")));
