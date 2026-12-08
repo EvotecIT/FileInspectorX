@@ -122,7 +122,8 @@ internal static partial class SecurityHeuristics
                 findings.Add("script:registry-run-key");
 
             // Strings assembled from character codes, reversed or XOR-decoded, then invoked: hides the command from readers and scanners.
-            if (!documentLike && RunsAssembledCommand(source))
+            // This needs working code rather than a description of it, so it also counts in logs and documents.
+            if (RunsAssembledCommand(source))
                 findings.Add("script:obfuscated-exec");
 
             foreach (var finding in AssessPassiveFormats(source, lower, declaredExt))
@@ -789,7 +790,8 @@ internal static partial class SecurityHeuristics
     }
 
     // The hidden text only matters when it is run: on the same line, or later through the variable that holds it.
-    // Lines are read in order, so a variable that is given another value before it runs no longer counts.
+    // Lines are read in order. A variable keeps the hidden text while it is assigned values derived from it
+    // ($s = $s.Trim()) and loses it when it is given anything else.
     private static bool RunsAssembledCommand(string source)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -799,14 +801,31 @@ internal static partial class SecurityHeuristics
             if (line.Length == 0) continue;
             bool builds = BuildsHiddenString(line);
             if (builds && ContainsAny(line, InlineInvokeTokens)) return true;
+            var target = AssignmentTarget.Match(line);
+            if (target.Success && builds) names.Add(target.Groups[1].Value);
             foreach (var name in names)
                 if (InvokesVariable(line, name)) return true;
-            var target = AssignmentTarget.Match(line);
-            if (!target.Success) continue;
-            if (builds) names.Add(target.Groups[1].Value);
+            if (!target.Success || builds) continue;
+            var value = line.Substring(target.Length);
+            bool derived = false;
+            foreach (var name in names)
+                if (MentionsVariable(value, name)) { derived = true; break; }
+            if (derived) names.Add(target.Groups[1].Value);
             else names.Remove(target.Groups[1].Value);
         }
         return false;
+    }
+
+    private static string VariablePattern(string name)
+        => (name.StartsWith("$", StringComparison.Ordinal) ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
+
+    private static bool MentionsVariable(string text, string name)
+    {
+        try
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch(text, VariablePattern(name), System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return false; }
     }
 
     // PowerShell runs a variable with & $name, iex or Invoke-Expression; VBScript with Execute, ExecuteGlobal or Eval.
@@ -814,7 +833,7 @@ internal static partial class SecurityHeuristics
     private static bool InvokesVariable(string line, string name)
     {
         bool powerShell = name.StartsWith("$", StringComparison.Ordinal);
-        var variable = (powerShell ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
+        var variable = VariablePattern(name);
         var pattern = powerShell
             ? @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)"
             : @"(?:\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable;

@@ -118,8 +118,10 @@ public static partial class FileInspector
                     }
                 } catch { }
 
-                // An expired signing certificate is still valid for code timestamped while it was current.
+                // An expired signing certificate is still valid for code timestamped while it was current, unless it
+                // carries the Lifetime Signing usage, which limits its signatures to the certificate's own lifetime.
                 if (cert != null) {
+                    if (HasLifetimeSigningUsage(cert)) verifiedSigningTime = null;
                     ai.ChainValid = TryBuildCertificateChain(cert, options, res, out _, cms.Certificates, verifiedSigningTime);
                     if (ai.ChainValid == true) res.Flags |= ContentFlags.PeAuthenticodeChainValid;
                 }
@@ -168,6 +170,19 @@ public static partial class FileInspector
         return false;
     }
 #endif
+
+    internal static bool HasLifetimeSigningUsage(X509Certificate2 certificate)
+    {
+        try
+        {
+            foreach (var extension in certificate.Extensions)
+                if (extension is X509EnhancedKeyUsageExtension usage)
+                    foreach (var oid in usage.EnhancedKeyUsages)
+                        if (oid.Value == "1.3.6.1.4.1.311.10.3.13") return true;
+        }
+        catch (System.Security.Cryptography.CryptographicException) { }
+        return false;
+    }
 
     private static void FillCertFields(X509Certificate2 certificate, AuthenticodeInfo info)
     {

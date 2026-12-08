@@ -130,6 +130,9 @@ public class ScriptDetectionTests
     [InlineData("reversed.ps1", "$s = 'tsoH-etirW'[-1..-10] -join ''\r\n& $s 'x'\r\n")]
     [InlineData("hello.vbs", "Execute(Chr(77) & Chr(115) & Chr(103) & Chr(66) & Chr(111) & Chr(120) & Chr(32) & Chr(49))\r\n")]
     [InlineData("hello2.vbs", "s = Chr(77) & Chr(115) & Chr(103) & Chr(66) & Chr(111) & Chr(120)\r\nExecuteGlobal s & \" 1\"\r\n")]
+    [InlineData("one-line.ps1", "$c = [char[]](73,69,88) -join ''; & $c 'Write-Host hi'\r\n")]
+    [InlineData("trimmed.ps1", "$s = [char[]](73,69,88) -join ''\r\n$s = $s.Trim()\r\n& $s 'Write-Host hi'\r\n")]
+    [InlineData("build.log", "param([string]$x)\r\n$c = [char[]](73,69,88) -join ''\r\n& $c ('Write-Host hi')\r\n")]
     [InlineData("xor.ps1", "$k=0x5A;$b=[Convert]::FromBase64String('ExMT');$d=$b|%{$_ -bxor $k};[Text.Encoding]::ASCII.GetString($d)|iex\r\n")]
     public void Inspect_ScriptThatRunsAnAssembledCommand_IsNotAllowed(string name, string content)
     {
