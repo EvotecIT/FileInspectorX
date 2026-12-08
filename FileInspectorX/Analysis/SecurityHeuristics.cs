@@ -71,6 +71,8 @@ internal static partial class SecurityHeuristics
 
             // Ruby eval/exec
             if (ContainsAny(lower, new [] { "instance_eval(", "class_eval(", "module_eval(", "kernel.exec(", "open-uri" })) findings.Add("rb:eval");
+            // Plain eval is common in VBScript and JavaScript, so it counts as Ruby only in a Ruby file.
+            else if (declaredExt == "rb" && ContainsAny(lower, new [] { "~eval(", "~eval " })) findings.Add("rb:eval");
 
             // Lua exec/loadstring
             if (ContainsAny(lower, new [] { "~loadstring(", "_g.loadstring(", "os.execute(" })) findings.Add("lua:exec");

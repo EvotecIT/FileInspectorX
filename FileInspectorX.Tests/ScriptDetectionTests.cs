@@ -81,6 +81,16 @@ public class ScriptDetectionTests
         Assert.Contains("Script.LuaExec", analysis.Assessment!.Codes);
     }
 
+    [Theory]
+    [InlineData("eval(payload)")]
+    [InlineData("eval payload")]
+    public void Inspect_RubyEval_IsRubyEval(string call)
+    {
+        var analysis = InspectText("tool.rb", "payload = STDIN.read\n" + call + "\n");
+
+        Assert.Contains("Script.RbEval", analysis.Assessment!.Codes);
+    }
+
     [Fact]
     public void Inspect_PowerShellDownloadString_IsNotLabelledLua()
     {
