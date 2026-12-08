@@ -17,6 +17,14 @@ public static partial class FileInspector
 
         internal DetectionOptions Copy() => (DetectionOptions)MemberwiseClone();
 
+        // Options for a different file (a directory entry or a nested report): the declared name belongs to the root file only.
+        internal DetectionOptions CopyForAnotherFile()
+        {
+            var copy = Copy();
+            copy.DeclaredFileName = null;
+            return copy;
+        }
+
         /// <summary>When true, computes a SHA-256 hash of the full stream/file and exposes it on <see cref="ContentTypeDetectionResult.Sha256Hex"/>.</summary>
         public bool ComputeSha256 { get; set; } = false;
         /// <summary>When &gt; 0, captures the first N bytes of the header as uppercase hex into <see cref="ContentTypeDetectionResult.MagicHeaderHex"/>.</summary>
@@ -28,6 +36,20 @@ public static partial class FileInspector
         /// This does not affect <see cref="FileInspectorX.FileInspector.Detect(string)"/> which is always detection-only.
         /// </summary>
         public bool DetectOnly { get; set; } = false;
+        /// <summary>
+        /// Optional name the file was supplied under, used for name checks (double extension, hidden or BiDi names,
+        /// well-known artifact names) when the file is read from a different path, such as a quarantine copy.
+        /// Content is still read from the path passed to the inspection call. Directory parts are ignored.
+        /// </summary>
+        public string? DeclaredFileName { get; set; }
+
+        internal string NameForChecks(string path)
+        {
+            var declared = DeclaredFileName;
+            if (string.IsNullOrWhiteSpace(declared)) return path;
+            var name = System.IO.Path.GetFileName(declared!.Replace('\\', '/').TrimEnd('/'));
+            return string.IsNullOrEmpty(name) ? path : name;
+        }
 
         /// <summary>Include container analysis (ZIP/TAR summaries, inner-archive hints). Default true.</summary>
         public bool IncludeContainer { get; set; } = true;

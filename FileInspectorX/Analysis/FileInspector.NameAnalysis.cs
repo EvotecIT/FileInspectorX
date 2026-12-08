@@ -33,9 +33,13 @@ public static partial class FileInspector
                 var dot0 = baseNoExt.LastIndexOf('.');
                 if (dot0 > 0)
                 {
-                    // Only flag multiple dots when the extra segment looks like an embedded extension,
-                    // not a benign dotted product/version name such as Foo.Bar_1.2.3_x64.msi.
-                    if (!LooksLikeBenignVersionedName(baseNoExt) &&
+                    // Only flag multiple dots when the segment before the extension is itself a file extension
+                    // (report.pdf.exe), not a dotted product, version or label (Contoso.Agent.2.4.1.msi, report.final.csv).
+                    var inner = baseNoExt.Substring(dot0 + 1);
+                    if (LooksLikeEmbeddedExtensionToken(inner) &&
+                        !(LooksLikeIdentifierSegment(inner) && IsLibraryExtension(ext)) &&
+                        !IsCompoundArchiveExtension(inner, ext) &&
+                        !LooksLikeBenignVersionedName(baseNoExt) &&
                         !LooksLikeCrashDumpArtifactName(baseNoExt, ext))
                         issues |= NameIssues.DoubleExtension;
                 }
@@ -74,9 +78,31 @@ public static partial class FileInspector
         if (string.IsNullOrEmpty(normalized)) return false;
         var key = normalized!;
         if (DangerousExtensions.IsDangerous(key)) return true;
+        if (LureDocumentExtensions.Contains(key)) return true;
         if (MimeMaps.Default.ContainsKey(key)) return true;
         return ExtraMime.Crypto.ContainsKey(key);
     }
+
+    // Namespace-style segments in library names (System.Net.Http.Json.dll, OfficeIMO.Html.dll, DbaClientX.SQLite.dll)
+    // are capitalised words. Libraries and modules are not opened by double-click, so a lure such as Invoice.Pdf.exe
+    // is still flagged.
+    private static bool LooksLikeIdentifierSegment(string segment)
+        => segment.Length > 1 && char.IsUpper(segment[0]) && segment.Skip(1).Any(char.IsLower);
+
+    private static bool IsLibraryExtension(string ext)
+        => ext is "dll" or "winmd" or "pdb" or "xml" or "json" or "psm1" or "psd1" or "ps1xml" or "cdxml" or "nupkg" or "config" or "resources";
+
+    // Document and media types used as the visible part of a lure name, including formats the MIME map does not list.
+    private static readonly HashSet<string> LureDocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pdf", "rtf", "eml", "msg", "one", "txt", "csv", "doc", "docx", "docm", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm",
+        "odt", "ods", "odp", "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "heic", "mp3", "mp4", "wav", "mov", "avi",
+        "zip", "rar", "7z", "iso", "img", "htm", "html", "xml", "json", "log", "md"
+    };
+
+    private static bool IsCompoundArchiveExtension(string inner, string ext)
+        => inner.Equals("tar", StringComparison.OrdinalIgnoreCase) &&
+           ext is "gz" or "bz2" or "xz" or "zst" or "lz" or "lzma" or "z";
 
     private static bool IsVersionLikeNameToken(string segment)
     {

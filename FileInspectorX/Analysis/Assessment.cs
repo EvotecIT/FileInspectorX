@@ -425,7 +425,14 @@ public static partial class FileInspector
         }
 
         // Name/path issues
-        if ((a.NameIssues & NameIssues.DoubleExtension) != 0) Add("Name.DoubleExtension", 15);
+        if ((a.NameIssues & NameIssues.DoubleExtension) != 0)
+        {
+            Add("Name.DoubleExtension", 15);
+            // report.pdf.exe: the visible extension hides content that runs when opened.
+            var nameDet = a.Detection;
+            if (nameDet != null && (nameDet.IsDangerous || DangerousExtensions.IsDangerous(a.DetectedExtension ?? nameDet.Extension)))
+                Add("Name.DisguisedExecutable", 30);
+        }
         if ((a.NameIssues & NameIssues.BiDiOverride) != 0) Add("Name.BiDiOverride", 25);
         if ((a.NameIssues & NameIssues.ExtensionMismatch) != 0) Add("Name.ExtensionMismatch", 10);
 

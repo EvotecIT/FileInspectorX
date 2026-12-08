@@ -132,6 +132,7 @@ public static class AssessmentLegend
         // Naming and file identity
         ["Html.ExternalLinks"]        = new("Html.ExternalLinks", "HTML external links", "HTML content references external links.", "Markup", 15),
         ["Name.DoubleExtension"]      = new("Name.DoubleExtension", "Double extension", "Filename uses multiple extensions that can disguise the true content type.", "Identity", 35),
+        ["Name.DisguisedExecutable"]  = new("Name.DisguisedExecutable", "Disguised executable name", "An executable or script is named to look like another file type, such as report.pdf.exe.", "Identity", 70),
         ["Name.BiDiOverride"]         = new("Name.BiDiOverride", "BiDi override in name", "Filename contains bidirectional override characters that can disguise the visible extension.", "Identity", 50),
         ["Name.ExtensionMismatch"]    = new("Name.ExtensionMismatch", "Extension mismatch", "Filename extension does not align with detected content type.", "Identity", 25),
         ["Type.ExtensionOnlyRisk"]    = new("Type.ExtensionOnlyRisk", "Risky type from extension only", "Risky content classification relies only on the filename extension rather than content evidence.", "Type", 45),

@@ -18,7 +18,7 @@ public static partial class FileInspector {
         SearchOption searchOption = SearchOption.TopDirectoryOnly,
         Func<string, bool>? filter = null,
         DetectionOptions? options = null) {
-        options = InspectionOperation.Capture(options);
+        options = InspectionOperation.Capture(options).CopyForAnotherFile();
         options.CancellationToken.ThrowIfCancellationRequested();
         ValidateLearnedClassificationMode(options);
         if (!Directory.Exists(path)) yield break;
@@ -46,7 +46,7 @@ public static partial class FileInspector {
         IEnumerable<string> paths,
         DetectionOptions? options = null,
         [EnumeratorCancellation] CancellationToken ct = default) {
-        options = InspectionOperation.Capture(options);
+        options = InspectionOperation.Capture(options).CopyForAnotherFile();
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, options.CancellationToken);
         options.CancellationToken = operation.Token;
         operation.Token.ThrowIfCancellationRequested();
@@ -74,7 +74,7 @@ public static partial class FileInspector {
         DetectionOptions? options = null,
         int maxDegreeOfParallelism = 0,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default) {
-        options = InspectionOperation.Capture(options);
+        options = InspectionOperation.Capture(options).CopyForAnotherFile();
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, options.CancellationToken);
         options.CancellationToken = operation.Token;
         operation.Token.ThrowIfCancellationRequested();
