@@ -321,7 +321,7 @@ public static partial class FileInspector
                 case "py:exec": AddSecurityFindingCode("Script.PyExec", 10); break;
                 case "rb:eval": AddSecurityFindingCode("Script.RbEval", 10); break;
                 case "lua:exec": AddSecurityFindingCode("Script.LuaExec", 10); break;
-                case "dotnet:powershell-host": AddSecurityFindingCode("DotNet.PowerShellHost", 10); break;
+                case "dotnet:powershell-host": AddSecurityFindingCode("DotNet.PowerShellHost", 5); break;
                 case "script:bitsadmin-transfer": AddSecurityFindingCode("Script.BitsadminTransfer", 15); break;
                 case "script:amsi-bypass": AddSecurityFindingCode("Script.AmsiBypass", 30); break;
                 case "script:keylogging-api": AddSecurityFindingCode("Script.KeyloggingApi", 35); break;
@@ -492,8 +492,10 @@ public static partial class FileInspector
             }
 
             // A disguise needs a harmless-looking name: a .bat read as PowerShell or an .exe named .cmd hides nothing.
+            // Script text in a log, feed or data file opens in a viewer; its content findings still count.
             var declaredTypeExt = System.IO.Path.GetExtension(a.SourceFileName ?? string.Empty).TrimStart('.');
-            if (mismatch && detectedDangerous && !DangerousExtensions.IsDangerous(declaredTypeExt))
+            bool scriptTextInViewerFile = IsViewerOpenedTextExtension(declaredTypeExt.ToLowerInvariant()) && IsTextScriptExtension(detectedExt);
+            if (mismatch && detectedDangerous && !DangerousExtensions.IsDangerous(declaredTypeExt) && !scriptTextInViewerFile)
             {
                 Add("Type.DangerousMismatch", 30);
             }
@@ -643,6 +645,13 @@ public static partial class FileInspector
         if (block <= warn) block = Math.Min(100, warn + 1);
         return (warn, block);
     }
+
+    private static bool IsViewerOpenedTextExtension(string ext)
+        => ext is "txt" or "log" or "xml" or "csv" or "tsv" or "md" or "json" or "atom" or "rss" or "manifest" or "ini" or "cfg" or "conf" or "yml" or "yaml"
+           or "html" or "htm" or "csproj" or "props" or "targets" or "nuspec" or "resx" or "config";
+
+    private static bool IsTextScriptExtension(string? ext)
+        => (ext ?? string.Empty).Trim().TrimStart('.').ToLowerInvariant() is "ps1" or "psm1" or "psd1" or "js" or "vbs" or "rb" or "py" or "lua" or "sh" or "bat" or "cmd" or "wsf";
 
     private static int ClampInt(int value, int min, int max)
     {

@@ -115,11 +115,19 @@ internal static partial class SecurityHeuristics
             // Fetching content and starting it, possibly on different lines.
             // Text, markup and data files describe commands (readmes, docs, feeds, reports); only scripts and embedded script text run them.
             bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "markdown" or "txt" or "log" or "rtf" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
-            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower)))
+            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower) || RunsDownloadedFile(source)))
                 findings.Add("script:download-execute");
 
             if (WritesRegistryAutorun(source) && !findings.Contains("script:registry-run-key", StringComparer.OrdinalIgnoreCase))
                 findings.Add("script:registry-run-key");
+
+            // Strings assembled from character codes, reversed or XOR-decoded, then invoked: hides the command from readers and scanners.
+            // This needs working code rather than a description of it, so it also counts in logs and documents.
+            if (RunsAssembledCommand(source))
+                findings.Add("script:obfuscated-exec");
+
+            foreach (var finding in AssessPassiveFormats(source, lower, declaredExt))
+                if (!findings.Contains(finding, StringComparer.OrdinalIgnoreCase)) findings.Add(finding);
 
             // Network paths and share mappings (UNC, net use, PSDrive)
             var uncShares = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -718,6 +726,328 @@ internal static partial class SecurityHeuristics
         }
         catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
         return false;
+    }
+    // Batch files run a downloaded program by naming it on a later line ("%PUBLIC%\\a.exe" or "call a.exe").
+    // The program has to be the whole first word: a.exe.old is another file.
+    private static bool RunsDownloadedFile(string source)
+    {
+        var targets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in SplitLines(source))
+        {
+            var line = raw.Trim().ToLowerInvariant();
+            if (line.Length == 0) continue;
+            var words = SplitCommandLine(line);
+            if (words.Count == 0) continue;
+            var command = words[0] == "call" && words.Count > 1 ? words[1] : words[0];
+            if (targets.Contains(command)) return true;
+            bool download = (line.Contains("bitsadmin") && line.Contains("/transfer")) || (line.Contains("certutil") && line.Contains("-urlcache"));
+            if (!download) continue;
+            var destination = words[words.Count - 1];
+            if (destination.Length > 3 && !destination.Contains("://")) targets.Add(destination);
+        }
+        return false;
+    }
+
+    // Words of a command line. Double quotes keep spaces inside one word and are dropped.
+    private static List<string> SplitCommandLine(string line)
+    {
+        var words = new List<string>();
+        var word = new System.Text.StringBuilder();
+        bool quoted = false, inWord = false;
+        foreach (var c in line)
+        {
+            if (c == '"') { quoted = !quoted; inWord = true; continue; }
+            if (!quoted && (c == ' ' || c == '\t'))
+            {
+                if (inWord) { words.Add(word.ToString()); word.Clear(); inWord = false; }
+                continue;
+            }
+            word.Append(c);
+            inWord = true;
+        }
+        if (inWord) words.Add(word.ToString());
+        return words;
+    }
+
+    private static readonly string[] InlineInvokeTokens = { "~iex", "invoke-expression", ".invoke(", "~execute(", "~execute ", "~executeglobal", "~eval(" };
+
+    private static readonly System.Text.RegularExpressions.Regex AssignmentTarget = new(
+        @"^(?:set\s+)?(\$?[a-z_][a-z0-9_:]*)\s*=", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    // Text built from character codes ([char[]](73,69,88) -join '' or Chr(77) & Chr(115) & ...), reversed
+    // ('...'[-1..-10] -join '') or XOR-decoded bytes.
+    private static bool BuildsHiddenString(string line)
+        => ((line.Contains("[char[]](") || line.Contains("[char[]] (")) && line.Contains("-join"))
+           || (line.Contains("[-1..") && line.Contains("-join"))
+           || line.Contains("-bxor")
+           || CountOccurrences(line, "chr(") + CountOccurrences(line, "chrw(") >= 3;
+
+    private static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        for (int at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + value.Length, StringComparison.Ordinal)) count++;
+        return count;
+    }
+
+    // Text handed to iex or Invoke-Expression through a pipeline, or as the argument of a command that starts a
+    // statement, block or subexpression.
+    private static readonly System.Text.RegularExpressions.Regex EvaluatesPipeline = new(
+        @"(?:^|[|{(])\s*(?:iex|invoke-expression)\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    // Hostile input can assign the hidden text to many names; past this many, new names are not followed.
+    private const int AssembledNameLimit = 32;
+
+    // The hidden text only matters when it is run: in the statement that builds it, or later through a variable.
+    // Statements are read in order. A variable keeps the hidden text while it is assigned values derived from it
+    // ($s = $s.Trim()) and loses it when it is given anything else. The right-hand side of an assignment is
+    // checked against the bindings from before that assignment.
+    private static bool RunsAssembledCommand(string source)
+    {
+        var names = new Dictionary<string, AssembledName>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var raw in SplitLines(source))
+            {
+                var line = raw.Trim().ToLowerInvariant();
+                if (line.Length == 0) continue;
+                foreach (var statement in SplitStatements(line))
+                {
+                    bool builds = BuildsHiddenString(statement);
+                    if (builds && ContainsAny(statement, InlineInvokeTokens)) return true;
+                    var target = AssignmentTarget.Match(statement);
+                    var value = target.Success ? statement.Substring(target.Length) : statement;
+                    var evaluated = WithoutLiteralText(value);
+                    bool derived = false;
+                    foreach (var name in names.Values)
+                    {
+                        if (name.Invoked.IsMatch(value)) return true;
+                        if (!name.Mentioned.IsMatch(evaluated)) continue;
+                        if (EvaluatesPipeline.IsMatch(evaluated)) return true;
+                        derived = true;
+                    }
+                    if (!target.Success) continue;
+                    var assigned = target.Groups[1].Value;
+                    if (builds || derived)
+                    {
+                        if (!names.ContainsKey(assigned) && names.Count < AssembledNameLimit) names[assigned] = new AssembledName(assigned);
+                    }
+                    else names.Remove(assigned);
+                }
+            }
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+        return false;
+    }
+
+    // Patterns for one tracked variable, built once. PowerShell runs a variable with & $name, iex or
+    // Invoke-Expression; VBScript with Execute, ExecuteGlobal or Eval. In VBScript & joins strings, so it is a call
+    // only in front of a PowerShell variable.
+    private sealed class AssembledName
+    {
+        internal readonly System.Text.RegularExpressions.Regex Invoked;
+        internal readonly System.Text.RegularExpressions.Regex Mentioned;
+
+        internal AssembledName(string name)
+        {
+            bool powerShell = name.StartsWith("$", StringComparison.Ordinal);
+            var variable = (powerShell ? "" : @"(?<![a-z0-9_$])") + System.Text.RegularExpressions.Regex.Escape(name) + @"(?![a-z0-9_:])";
+            var invoked = powerShell
+                ? @"(?:&\s*\(?\s*|\biex\s*\(?\s*|invoke-expression\s+\(?\s*)""?" + variable + "|" + variable + @"\s*\|\s*(?:iex\b|invoke-expression)"
+                : @"(?:\bexecute(?:global)?\s*\(?\s*|\beval\s*\(\s*)" + variable;
+            var options = System.Text.RegularExpressions.RegexOptions.CultureInvariant;
+            Invoked = new System.Text.RegularExpressions.Regex(invoked, options, TimeSpan.FromMilliseconds(250));
+            Mentioned = new System.Text.RegularExpressions.Regex(variable, options, TimeSpan.FromMilliseconds(250));
+        }
+    }
+
+    // Statements of one script line, split at semicolons outside quotes, without the trailing comment
+    // (# in PowerShell, ' in VBScript, where only double quotes delimit strings).
+    private static IEnumerable<string> SplitStatements(string line)
+    {
+        bool powerShell = line.IndexOf('$') >= 0 || line.Contains("-join") || line.Contains("[char") || line.Contains("-bxor");
+        var current = new System.Text.StringBuilder();
+        char quote = '\0';
+        foreach (var c in line)
+        {
+            if (quote != '\0')
+            {
+                current.Append(c);
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '"' || (powerShell && c == '\'')) { quote = c; current.Append(c); continue; }
+            if (powerShell ? c == '#' : c == '\'') break;
+            if (c == ';')
+            {
+                var statement = current.ToString().Trim();
+                if (statement.Length > 0) yield return statement;
+                current.Clear();
+                continue;
+            }
+            current.Append(c);
+        }
+        var last = current.ToString().Trim();
+        if (last.Length > 0) yield return last;
+    }
+
+    // PowerShell does not expand variables inside single quotes; an apostrophe inside double quotes is just text.
+    private static string WithoutLiteralText(string text)
+    {
+        if (text.IndexOf('\'') < 0) return text;
+        var builder = new System.Text.StringBuilder(text.Length);
+        char quote = '\0';
+        foreach (var c in text)
+        {
+            if (quote == '\0' && (c == '\'' || c == '"')) { quote = c; if (c == '"') builder.Append(c); continue; }
+            if (quote == c) { quote = '\0'; if (c == '"') builder.Append(c); continue; }
+            if (quote != '\'') builder.Append(c);
+        }
+        return builder.ToString();
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex DdeFormula = new(
+        @"^[=+\-@][^\r\n]*?[a-z0-9_.]+\|\s*'[^'\r\n]*'\s*![a-z0-9$]+",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(250));
+
+    private static readonly System.Text.RegularExpressions.Regex ExternalFormula = new(
+        @"^[=+\-@]\s*(?:hyperlink|webservice|importxml|importdata|importhtml|importfeed)\s*\(",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(250));
+
+    // Cells of a CSV or TSV file. A quoted cell keeps its separators and line breaks, and "" inside it is one quote.
+    private static IEnumerable<string> ReadDelimitedCells(string source)
+    {
+        var cell = new System.Text.StringBuilder();
+        bool quoted = false, atStart = true;
+        for (int i = 0; i < source.Length; i++)
+        {
+            char c = source[i];
+            if (quoted)
+            {
+                if (c != '"') cell.Append(c);
+                else if (i + 1 < source.Length && source[i + 1] == '"') { cell.Append('"'); i++; }
+                else quoted = false;
+                continue;
+            }
+            if (c is ',' or ';' or '\t' or '\r' or '\n')
+            {
+                if (cell.Length > 0) yield return cell.ToString();
+                cell.Clear();
+                atStart = true;
+                continue;
+            }
+            if (atStart && c == ' ') continue;
+            if (atStart && c == '"') { quoted = true; atStart = false; continue; }
+            cell.Append(c);
+            atStart = false;
+        }
+        if (cell.Length > 0) yield return cell.ToString();
+    }
+
+    // Contents of each <element> or <element attribute="..."> up to its closing tag.
+    private static IEnumerable<string> ReadXmlElements(string lower, string element)
+    {
+        int position = 0;
+        while (position < lower.Length)
+        {
+            int start = lower.IndexOf("<" + element, position, StringComparison.Ordinal);
+            if (start < 0) yield break;
+            int after = start + element.Length + 1;
+            if (after >= lower.Length) yield break;
+            if (lower[after] != '>' && !char.IsWhiteSpace(lower[after])) { position = after; continue; }
+            int open = lower.IndexOf('>', after);
+            if (open < 0) yield break;
+            int end = lower.IndexOf("</" + element + ">", open + 1, StringComparison.Ordinal);
+            if (end < 0) yield break;
+            yield return lower.Substring(open + 1, end - open - 1);
+            position = end;
+        }
+    }
+
+    private static readonly string[] TaskLaunchHosts = { "powershell", "pwsh", "cmd.exe", "cmd ", "mshta", "wscript", "cscript", "rundll32", "regsvr32" };
+
+    private static readonly string[] TaskLaunchArguments = { "-enc", "-encodedcommand", "hidden", "http://", "https://", "frombase64string", "downloadstring" };
+
+    // Formats that run nothing themselves but tell another program what to open or run.
+    private static IEnumerable<string> AssessPassiveFormats(string source, string lower, string? declaredExt)
+    {
+        // Internet shortcut: double-clicking opens the target, which can be a remote script or a program.
+        if (lower.Contains("[internetshortcut]"))
+        {
+            foreach (var raw in SplitLines(source))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith("url=", StringComparison.OrdinalIgnoreCase) && IsDangerousShortcutTarget(line.Substring(4).Trim()))
+                    yield return "shortcut:dangerous-target";
+                else if (line.StartsWith("iconfile=", StringComparison.OrdinalIgnoreCase) && IsRemoteLocation(line.Substring(9).Trim()))
+                    yield return "shortcut:remote-icon";
+            }
+        }
+
+        // Spreadsheet formulas in CSV run when the file is opened in Excel.
+        if (declaredExt is "csv" or "tsv")
+        {
+            bool dde = false, external = false;
+            foreach (var raw in ReadDelimitedCells(source))
+            {
+                var cell = raw.TrimStart();
+                if (cell.Length == 0 || cell[0] is not ('=' or '+' or '-' or '@')) continue;
+                try { dde |= DdeFormula.IsMatch(cell); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+                try { external |= ExternalFormula.IsMatch(cell); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+                if (dde && external) break;
+            }
+            if (dde) yield return "csv:dde-formula";
+            if (external) yield return "csv:external-formula";
+        }
+
+        // Scheduled task definition: each Exec action is what Windows runs at the trigger.
+        if (lower.Contains("schemas.microsoft.com/windows/2004/02/mit/task"))
+        {
+            foreach (var action in ReadXmlElements(lower, "exec"))
+            {
+                if (ContainsAny(ReadXmlElementText(action, "command"), TaskLaunchHosts) && ContainsAny(ReadXmlElementText(action, "arguments"), TaskLaunchArguments))
+                {
+                    yield return "task:script-launch";
+                    break;
+                }
+            }
+        }
+    }
+
+    private static bool IsDangerousShortcutTarget(string target)
+    {
+        if (target.Length == 0) return false;
+        if (target.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || IsRemoteLocation(target) && target.StartsWith("\\\\", StringComparison.Ordinal)) return true;
+        var path = target;
+        int cut = path.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) path = path.Substring(0, cut);
+        int slash = path.LastIndexOfAny(new[] { '/', '\\' });
+        var last = slash >= 0 ? path.Substring(slash + 1) : path;
+        int dot = last.LastIndexOf('.');
+        if (dot <= 0 || slash < 0) return false;
+        return DangerousExtensions.IsDangerous(last.Substring(dot + 1));
+    }
+
+    private static bool IsRemoteLocation(string value)
+        => value.StartsWith("\\\\", StringComparison.Ordinal) || value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReadXmlElementText(string lower, string element)
+    {
+        var builder = new System.Text.StringBuilder();
+        int position = 0;
+        while (true)
+        {
+            int start = lower.IndexOf("<" + element + ">", position, StringComparison.Ordinal);
+            if (start < 0) break;
+            start += element.Length + 2;
+            int end = lower.IndexOf("</" + element + ">", start, StringComparison.Ordinal);
+            if (end < 0) break;
+            builder.Append(lower, start, end - start).Append(' ');
+            position = end;
+        }
+        return builder.ToString();
     }
 
     // A .reg section under Run or RunOnce that sets a value. Deleted keys ([-HKEY_...]) and deleted values ("name"=-)
