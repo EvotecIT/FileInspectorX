@@ -309,7 +309,7 @@ public sealed partial class ReportView
     public string? InstallerUpgradeCode { get; set; }
     /// <summary>MSI PackageCode (GUID) when applicable.</summary>
     public string? InstallerPackageCode { get; set; }
-    /// <summary>Installer scope (PerUser/PerMachine) when applicable.</summary>
+    /// <summary>Installer scope (PerUser, PerMachine, or ContextDependent) when applicable.</summary>
     public string? InstallerScope { get; set; }
     /// <summary>Installer author when available.</summary>
     public string? InstallerAuthor { get; set; }

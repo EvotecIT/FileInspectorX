@@ -152,15 +152,13 @@ public sealed partial class PortableAnalysisTests
     }
 
     [Fact]
-    public void DeclaredMsiRetainsUnavailableNativeInstallerOutcome()
+    public void MsiContentRetainsUnavailableNativeInstallerOutcomeWithoutAPath()
     {
-        var bytes = new byte[12000];
-        new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 }.CopyTo(bytes, 0);
-        bytes[0x1A] = 3; bytes[0x1C] = 0xFE; bytes[0x1D] = 0xFF;
-        bytes[0x1E] = 9; bytes[0x20] = 6; bytes[0x2C] = 1;
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "installers", "signed-metadata.msi");
+        var bytes = File.ReadAllBytes(fixture);
         var options = Options();
         options.IncludeInstaller = true;
-        var result = FileInspector.Analyze(bytes, options, "upload.msi");
+        var result = FileInspector.Analyze(bytes, options, "upload.bin");
         Assert.Equal("msi", result.Detection!.Extension);
         Assert.Null(result.Installer);
         Assert.Equal(InspectionStageStatus.Unavailable, Stage(result, InspectionStage.Installer).Status);

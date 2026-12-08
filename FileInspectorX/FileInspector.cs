@@ -280,24 +280,6 @@ public static partial class FileInspector {
         return Detect(path, null);
     }
 
-    /// <summary>
-    /// Attempts to retrieve MSI file version (Windows only) using msi.dll. Returns null on failure or non‑Windows platforms.
-    /// </summary>
-    private static string? TryGetMsiVersion(string path)
-    {
-        try
-        {
-            if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)) return null;
-            Breadcrumbs.Write("MSI_VER_BEGIN", path: path);
-            int vCap = 256, lCap = 0;
-            var v = new System.Text.StringBuilder(vCap);
-            uint rc = MsiGetFileVersionW(path, v, ref vCap, null, ref lCap);
-            if (rc == 0) { var ver = v.ToString(); Breadcrumbs.Write("MSI_VER_END", message: ver, path: path); return ver; }
-        } catch (Exception ex) { Breadcrumbs.Write("MSI_VER_ERROR", message: ex.GetType().Name+":"+ex.Message, path: path); }
-        finally { Breadcrumbs.Write("MSI_VER_FINALLY", path: path); }
-        return null;
-    }
-
     private static string AppendReason(string? reason, string tag)
         => string.IsNullOrEmpty(reason) ? tag : (reason + ";" + tag);
 
@@ -364,9 +346,6 @@ public static partial class FileInspector {
 
         return zeroBytes >= 28;
     }
-
-    [System.Runtime.InteropServices.DllImport("msi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true, EntryPoint = "MsiGetFileVersionW")]
-    private static extern uint MsiGetFileVersionW(string szFilePath, System.Text.StringBuilder? lpVersionBuf, ref int pcchVersionBuf, System.Text.StringBuilder? lpLangBuf, ref int pcchLangBuf);
 
     /// <summary>
     /// Best-effort scan for TargetFramework moniker in managed binaries by searching ASCII/UTF-16 strings.

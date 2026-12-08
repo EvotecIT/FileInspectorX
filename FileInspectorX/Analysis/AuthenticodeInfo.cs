@@ -65,6 +65,6 @@ public sealed class AuthenticodeInfo
     public bool? IsTrustedWindowsPolicy { get; set; }
     /// <summary>Raw WinVerifyTrust status code when available (0 == TRUST_E_SUCCESS).</summary>
     public int? WinTrustStatusCode { get; set; }
-    /// <summary>True when the recomputed PE image digest matches the Authenticode digest.</summary>
+    /// <summary>PE digest comparison result, or false if Windows reports an invalid file digest.</summary>
     public bool? FileHashMatches { get; set; }
 }

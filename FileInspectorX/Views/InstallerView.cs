@@ -25,7 +25,7 @@ public sealed class InstallerView
     public string? UpgradeCode { get; set; }
     /// <summary>MSI manufacturer.</summary>
     public string? Manufacturer { get; set; }
-    /// <summary>Installer scope (PerUser/PerMachine), when detectable.</summary>
+    /// <summary>Installer scope (PerUser, PerMachine, or ContextDependent), when detectable.</summary>
     public string? Scope { get; set; }
     /// <summary>Author metadata, when present.</summary>
     public string? Author { get; set; }
