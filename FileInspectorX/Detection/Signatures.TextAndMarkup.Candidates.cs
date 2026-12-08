@@ -75,6 +75,9 @@ internal static partial class Signatures
                             (det.Reason == null ||
                              (det.Reason.IndexOf("malformed", StringComparison.OrdinalIgnoreCase) < 0 &&
                               det.Reason.IndexOf("validation-error", StringComparison.OrdinalIgnoreCase) < 0));
+        // A declared batch file that reads as batch keeps that type; launching PowerShell from it is ordinary.
+        if ((decl is "bat" or "cmd") && string.Equals(primaryExt, decl, StringComparison.OrdinalIgnoreCase))
+            allowReplace = false;
         bool replaced = false;
         if (allowReplace && primary != null && best != null &&
             !(primary.IsDangerous && !best.IsDangerous) &&

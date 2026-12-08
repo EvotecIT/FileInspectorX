@@ -321,6 +321,7 @@ public static partial class FileInspector
                 case "py:exec": AddSecurityFindingCode("Script.PyExec", 10); break;
                 case "rb:eval": AddSecurityFindingCode("Script.RbEval", 10); break;
                 case "lua:exec": AddSecurityFindingCode("Script.LuaExec", 10); break;
+                case "dotnet:powershell-host": AddSecurityFindingCode("DotNet.PowerShellHost", 10); break;
                 case "script:bitsadmin-transfer": AddSecurityFindingCode("Script.BitsadminTransfer", 15); break;
                 case "script:amsi-bypass": AddSecurityFindingCode("Script.AmsiBypass", 30); break;
                 case "script:keylogging-api": AddSecurityFindingCode("Script.KeyloggingApi", 35); break;
@@ -473,12 +474,14 @@ public static partial class FileInspector
                 Add("Type.LowConfidenceRisk", 10);
             }
 
-            if (hasMultipleCandidates && (riskyContext || lowConfidence))
+            // Ambiguity matters when a harmless-looking result could hide a dangerous type. A file already read as a
+            // script or executable is scored on its content and signature instead.
+            if (hasMultipleCandidates && !detectedDangerous && (riskyContext || lowConfidence))
             {
                 Add("Type.AmbiguousCandidates", 8);
             }
 
-            if (hasDangerousAlternative)
+            if (hasDangerousAlternative && !detectedDangerous)
             {
                 Add("Type.DangerousAlternative", 12);
             }
@@ -488,7 +491,9 @@ public static partial class FileInspector
                 Add("Type.GuessedSubtypeRisk", 8);
             }
 
-            if (mismatch && detectedDangerous)
+            // A disguise needs a harmless-looking name: a .bat read as PowerShell or an .exe named .cmd hides nothing.
+            var declaredTypeExt = System.IO.Path.GetExtension(a.SourceFileName ?? string.Empty).TrimStart('.');
+            if (mismatch && detectedDangerous && !DangerousExtensions.IsDangerous(declaredTypeExt))
             {
                 Add("Type.DangerousMismatch", 30);
             }

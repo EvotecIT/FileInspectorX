@@ -44,6 +44,7 @@ public static class Legend
         ["js:fromcharcode"] = new("js:fromcharcode", "Suspicious string assembly", "Long chains of String.fromCharCode().",     "Script", 45),
         ["bat:certutil"] = new("bat:certutil", "certutil usage",            "certutil -decode or similar file decode activity.",    "Script", 45),
         ["py:exec-b64"] = new("py:exec-b64", "Python base64 exec",         "Python exec with base64-decoded strings.",             "Script", 60),
+        ["dotnet:powershell-host"] = new("dotnet:powershell-host", "Hosts PowerShell", ".NET program that runs PowerShell in-process, such as a compiled script.", "DotNet", 45),
         ["lua:exec"]    = new("lua:exec",    "Lua exec",                   "Lua code execution helpers.",                           "Script", 40),
         ["rb:eval"]     = new("rb:eval",     "Ruby eval",                  "Ruby eval/dynamic execution.",                          "Script", 40),
         ["script:bitsadmin-transfer"] = new("script:bitsadmin-transfer", "BITS transfer", "Script starts a BITS transfer job.", "Script", 45),

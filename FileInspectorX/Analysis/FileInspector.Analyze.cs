@@ -176,7 +176,10 @@ public static partial class FileInspector {
                         if (res.Detection != null)
                         {
                             var de = (res.Detection.Extension ?? string.Empty).ToLowerInvariant();
-                            if (de is "yml" or "yaml" or "txt" or "log" or "json" or "xml" or "conf" or "cfg" or "md")
+                            // XML declared as XML (types.ps1xml, CDXML, task or config XML) stays XML even with script blocks inside.
+                            var declaredXml = System.IO.Path.GetExtension(options!.NameForChecks(path)).TrimStart('.').ToLowerInvariant()
+                                is "xml" or "ps1xml" or "cdxml" or "config" or "manifest" or "admx" or "adml" or "xaml" or "csproj" or "props" or "targets" or "nuspec" or "resx";
+                            if ((de is "yml" or "yaml" or "txt" or "log" or "json" or "conf" or "cfg" or "md") || (de == "xml" && !declaredXml))
                             {
                                 res.Detection.Extension = "ps1";
                                 res.Detection.MimeType = "text/x-powershell";
@@ -527,6 +530,7 @@ public static partial class FileInspector {
             res.NameIssues = string.IsNullOrEmpty(nameForChecks) ? default : AnalyzeName(nameForChecks, det);
 
             AnalyzePe(input, res);
+            AnalyzePowerShellHost(input, res);
 
             if (options!.LearnedClassificationMode != LearnedClassificationMode.Off)
             {

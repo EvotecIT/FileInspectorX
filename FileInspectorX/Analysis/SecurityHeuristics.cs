@@ -55,10 +55,10 @@ internal static partial class SecurityHeuristics
             if (lower.Contains("frombase64string(") || lower.Contains("encodedcommand") || lower.Contains("-enc ")) findings.Add("ps:encoded");
 
             // PS expression/eval style
-            if (ContainsAny(lower, new [] { "invoke-expression", "iex ", "iex\n", "iex\t" })) findings.Add("ps:iex");
+            if (ContainsAny(lower, new [] { "invoke-expression", "~iex" })) findings.Add("ps:iex");
 
             // PS web download
-            if (ContainsAny(lower, new [] { "invoke-webrequest", "invoke-restmethod", "downloadstring(", "new-object system.net.webclient" })) findings.Add("ps:web-dl");
+            if (ContainsAny(lower, WebDownloadTokens)) findings.Add("ps:web-dl");
 
             // PS reflection / add-type
             if (ContainsAny(lower, new [] { "add-type", "reflection.assembly", "[reflection.assembly]::load" })) findings.Add("ps:reflection");
@@ -70,10 +70,10 @@ internal static partial class SecurityHeuristics
             if (ContainsAny(lower, new [] { "subprocess.popen(", "os.system(" })) findings.Add("py:exec");
 
             // Ruby eval/exec
-            if (ContainsAny(lower, new [] { "eval(", "kernel.exec(", "open-uri" })) findings.Add("rb:eval");
+            if (ContainsAny(lower, new [] { "instance_eval(", "class_eval(", "module_eval(", "kernel.exec(", "open-uri" })) findings.Add("rb:eval");
 
             // Lua exec/loadstring
-            if (ContainsAny(lower, new [] { "loadstring(", "os.execute(" })) findings.Add("lua:exec");
+            if (ContainsAny(lower, new [] { "~loadstring(", "os.execute(" })) findings.Add("lua:exec");
 
             // Batch/Generic: certutil decode
             if (ContainsAny(lower, new [] { "certutil -decode", "certutil.exe -decode" })) findings.Add("bat:certutil");
@@ -109,6 +109,12 @@ internal static partial class SecurityHeuristics
                 if (!findings.Contains(detail.Code, StringComparer.OrdinalIgnoreCase))
                     findings.Add(detail.Code);
             }
+
+            // Fetching content and starting it, possibly on different lines.
+            // Markup and data files describe commands (docs, feeds, reports); only scripts and embedded script text run them.
+            bool documentLike = declaredExt is "xml" or "html" or "htm" or "md" or "json" or "csv" or "tsv" or "config" or "resx" or "ps1xml" or "cdxml" or "yml" or "yaml";
+            if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && ContainsAny(lower, ExecuteTokens))
+                findings.Add("script:download-execute");
 
             // Network paths and share mappings (UNC, net use, PSDrive)
             var uncShares = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -641,14 +647,46 @@ internal static partial class SecurityHeuristics
     }
 
     private static bool ContainsAny(string hay, IEnumerable<string> needles) {
-        foreach (var n in needles) if (hay.IndexOf(n, StringComparison.Ordinal) >= 0) return true;
+        foreach (var n in needles) if (IndexOfNeedle(hay, n, 0) >= 0) return true;
         return false;
     }
 
     private static bool ContainsAnyIgnoreCase(string hay, IEnumerable<string> needles) {
-        foreach (var n in needles) if (hay.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        foreach (var n in needles) if (IndexOfNeedle(hay, n, 0) >= 0) return true;
         return false;
     }
+
+    // A needle that starts with '~' is a whole word: "~iex" matches "| iex" at a line end but not "-iex" or "complex",
+    // and "~loadstring(" does not match inside "DownloadString(". Other needles match anywhere. Case is ignored.
+    internal static int IndexOfNeedle(string hay, string needle, int start)
+    {
+        if (string.IsNullOrEmpty(needle) || string.IsNullOrEmpty(hay)) return -1;
+        if (needle[0] != '~') return hay.IndexOf(needle, start, StringComparison.OrdinalIgnoreCase);
+        var word = needle.Substring(1);
+        if (word.Length == 0) return -1;
+        var index = hay.IndexOf(word, start, StringComparison.OrdinalIgnoreCase);
+        while (index >= 0)
+        {
+            bool leftOk = index == 0 || !IsWordChar(hay[index - 1]);
+            int end = index + word.Length;
+            bool rightOk = !IsWordChar(word[word.Length - 1]) || end >= hay.Length || !IsWordChar(hay[end]);
+            if (leftOk && rightOk) return index;
+            index = hay.IndexOf(word, index + 1, StringComparison.OrdinalIgnoreCase);
+        }
+        return -1;
+    }
+
+    internal static int NeedleLength(string needle) => needle.Length > 0 && needle[0] == '~' ? needle.Length - 1 : needle.Length;
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-' or '.' or '$';
+
+    // Shared with the rule catalog so both passes recognise the same download forms.
+    internal static readonly string[] WebDownloadTokens = { "invoke-webrequest", "invoke-restmethod", "downloadstring(", "downloadfile(", "downloaddata(", "net.webclient", "~iwr", "~irm" };
+
+    private static readonly string[] DownloadFindingCodes = { "ps:web-dl", "script:bitsadmin-transfer", "script:certutil-download", "script:com-download" };
+
+    // Starting what was fetched: expression execution, process start, COM Run/Exec, or batch start.
+    private static readonly string[] ExecuteTokens = { "invoke-expression", "~iex", "start-process", "invoke-item", "shellexecute", ".run ", ".run(", ".exec(", "~start \"", "~start /", "~start %", "& $env:", "& \"$env:" };
 
     private static string ReadTextHead(InspectionInput input, int budget)
     {
