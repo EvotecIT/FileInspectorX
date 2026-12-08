@@ -116,6 +116,9 @@ internal static partial class SecurityHeuristics
             if (!documentLike && DownloadFindingCodes.Any(code => findings.Contains(code, StringComparer.OrdinalIgnoreCase)) && (ContainsAny(lower, ExecuteTokens) || RunsThroughShellObject(lower)))
                 findings.Add("script:download-execute");
 
+            if (WritesRegistryAutorun(source) && !findings.Contains("script:registry-run-key", StringComparer.OrdinalIgnoreCase))
+                findings.Add("script:registry-run-key");
+
             // Network paths and share mappings (UNC, net use, PSDrive)
             var uncShares = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var share in ExtractUncShares(source)) uncShares.Add(share);
@@ -694,20 +697,46 @@ internal static partial class SecurityHeuristics
         @"(\$?[a-z_][a-z0-9_]*)\s*=\s*\(?\s*" + ShellObjectPattern,
         System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
+    private static readonly System.Text.RegularExpressions.Regex ShellLaunchReceiver = new(
+        @"(?<![a-z0-9_$])(\$?[a-z_][a-z0-9_]*)\s*\.\s*(?:run|exec|shellexecute)\b",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    // Two passes over the script: names bound to a shell object, and names that Run or Exec are called on.
     private static bool RunsThroughShellObject(string lower)
     {
         try
         {
             if (DirectShellLaunch.IsMatch(lower)) return true;
+            var bound = new HashSet<string>(StringComparer.Ordinal);
             foreach (System.Text.RegularExpressions.Match binding in ShellBinding.Matches(lower))
-            {
-                var receiver = System.Text.RegularExpressions.Regex.Escape(binding.Groups[1].Value);
-                if (System.Text.RegularExpressions.Regex.IsMatch(lower, @"(?<![a-z0-9_$])" + receiver + @"\s*\.\s*(?:run|exec|shellexecute)\b",
-                        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)))
-                    return true;
-            }
+                bound.Add(binding.Groups[1].Value);
+            if (bound.Count == 0) return false;
+            foreach (System.Text.RegularExpressions.Match launch in ShellLaunchReceiver.Matches(lower))
+                if (bound.Contains(launch.Groups[1].Value)) return true;
         }
         catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+        return false;
+    }
+
+    // A .reg section under Run or RunOnce that sets a value. Deleted keys ([-HKEY_...]) and deleted values ("name"=-)
+    // remove autoruns instead.
+    private static bool WritesRegistryAutorun(string source)
+    {
+        bool inAutorunSection = false;
+        foreach (var raw in SplitLines(source))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("[", StringComparison.Ordinal))
+            {
+                var key = line.ToLowerInvariant();
+                inAutorunSection = !key.StartsWith("[-", StringComparison.Ordinal)
+                    && (key.EndsWith("\\currentversion\\run]", StringComparison.Ordinal) || key.EndsWith("\\currentversion\\runonce]", StringComparison.Ordinal));
+                continue;
+            }
+            if (!inAutorunSection || line.Length == 0 || line.StartsWith(";", StringComparison.Ordinal)) continue;
+            int equals = line.IndexOf('=');
+            if (equals > 0 && line.Substring(equals + 1).Trim() != "-") return true;
+        }
         return false;
     }
 

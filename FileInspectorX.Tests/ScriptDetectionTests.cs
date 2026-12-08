@@ -28,12 +28,22 @@ public class ScriptDetectionTests
         Assert.DoesNotContain("Script.DownloadExecute", analysis.Assessment!.Codes);
     }
 
-    [Fact]
-    public void Inspect_RegistryFileRemovingAutorun_IsNotPersistence()
+    [Theory]
+    [InlineData("Windows Registry Editor Version 5.00\r\n\r\n[-HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n")]
+    [InlineData("Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n\"Agent\"=-\r\n")]
+    public void Inspect_RegistryFileRemovingAutorun_IsNotPersistence(string content)
     {
-        var analysis = InspectText("cleanup.reg", "Windows Registry Editor Version 5.00\r\n\r\n[-HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n");
+        var analysis = InspectText("cleanup.reg", content);
 
         Assert.DoesNotContain("Script.Persistence", analysis.Assessment!.Codes);
+    }
+
+    [Fact]
+    public void Inspect_RegistryFileAddingAutorun_IsPersistence()
+    {
+        var analysis = InspectText("agent.reg", "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n\"Agent\"=\"C:\\\\Users\\\\Public\\\\agent.exe\"\r\n");
+
+        Assert.Contains("Script.Persistence", analysis.Assessment!.Codes);
     }
 
     [Fact]
