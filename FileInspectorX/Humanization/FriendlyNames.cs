@@ -129,7 +129,7 @@ public static class FriendlyNames
             case "nupkg": return "NuGet package (NUPKG)";
             case "exe":  return "Windows executable (.exe)";
             case "dll":  return "Windows library (.dll)";
-            case "sys":  return "Windows native executable (.sys)";
+            case "sys":  return "Windows native executable";
             case "parquet": return "Apache Parquet data file";
             case "ndb": return "Outlook data store (PST/OST)";
             case "pcap": return "Packet capture (PCAP)";

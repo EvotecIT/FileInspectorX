@@ -61,7 +61,9 @@ public sealed class SystemFileDetectionTests
         if (!dll) bytes[0xdc] = 1; // IMAGE_SUBSYSTEM_NATIVE.
 
         AssertDetection(bytes, extension, "application/x-msdownload", extension);
-        Assert.True(FileInspector.CompareDeclaredDetailed("db", FileInspector.Detect(bytes)).Mismatch);
+        var result = FileInspector.Detect(bytes);
+        Assert.True(FileInspector.CompareDeclaredDetailed("db", result).Mismatch);
+        Assert.Equal(dll, FileInspector.CompareDeclaredDetailed("exe", result).Mismatch);
     }
 
     [Theory]

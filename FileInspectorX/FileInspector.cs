@@ -213,8 +213,9 @@ public static partial class FileInspector {
             {
                 familyMatch = true;
             }
-            // Drivers: treat sys as matching generic exe as well
-            if (det.Equals("exe", StringComparison.OrdinalIgnoreCase) && decl.Equals("sys", StringComparison.OrdinalIgnoreCase))
+            // The native subsystem can identify a driver or a native .exe.
+            if ((det.Equals("exe", StringComparison.OrdinalIgnoreCase) && decl.Equals("sys", StringComparison.OrdinalIgnoreCase)) ||
+                (det.Equals("sys", StringComparison.OrdinalIgnoreCase) && decl.Equals("exe", StringComparison.OrdinalIgnoreCase)))
             {
                 familyMatch = true;
             }
