@@ -389,10 +389,15 @@ public sealed class FileAcceptancePolicyTests
     [InlineData("# Notes\n\n- first **item**\n- second item\n", "notes.md", "md")]
     public void DeclaredFileNameSuppliesTheDeclaredTypeForDetection(string content, string declaredName, string extension)
     {
-        var analysis = InspectAsDeclared(Encoding.UTF8.GetBytes(content), declaredName, declaredOnlyThroughOptions: true);
+        byte[] bytes = Encoding.UTF8.GetBytes(content);
+        var analysis = InspectAsDeclared(bytes, declaredName, declaredOnlyThroughOptions: true);
 
         Assert.Equal(extension, analysis.Detection?.Extension);
         Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, declaredName).Decision);
+        var options = new FileInspector.DetectionOptions { DeclaredFileName = declaredName };
+        Assert.Equal(extension, FileInspector.Detect(bytes, options)?.Extension);
+        using var stream = new MemoryStream(bytes);
+        Assert.Equal(extension, FileInspector.Detect(stream, options)?.Extension);
     }
 
     [Fact]

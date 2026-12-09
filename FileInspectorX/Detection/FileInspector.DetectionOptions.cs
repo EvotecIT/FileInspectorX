@@ -56,6 +56,10 @@ public static partial class FileInspector
         internal string? DeclaredExtension(string path)
             => System.IO.Path.GetExtension(NameForChecks(path))?.Trim('.').ToLowerInvariant();
 
+        // For stream and memory input: an explicit extension wins, otherwise the supplied name's extension.
+        internal string? DeclaredExtensionOr(string? explicitExtension)
+            => explicitExtension ?? (string.IsNullOrWhiteSpace(DeclaredFileName) ? null : DeclaredExtension(string.Empty));
+
         /// <summary>Include container analysis (ZIP/TAR summaries, inner-archive hints). Default true.</summary>
         public bool IncludeContainer { get; set; } = true;
         /// <summary>Include permissions/ownership snapshot. Default true.</summary>

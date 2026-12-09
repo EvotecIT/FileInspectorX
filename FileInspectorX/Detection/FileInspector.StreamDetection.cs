@@ -147,7 +147,8 @@ public static partial class FileInspector
         {
             ContentTypeDetectionResult? result;
             using (operation.Measure(InspectionStage.Detection))
-                result = DetectStreamCore(OperationReadStream.Borrow(stream, operation.Options.CancellationToken), operation.Options, declaredExtension);
+                result = DetectStreamCore(OperationReadStream.Borrow(stream, operation.Options.CancellationToken), operation.Options,
+                    operation.Options.DeclaredExtensionOr(declaredExtension));
             return CompleteDetection(result);
         }
         finally

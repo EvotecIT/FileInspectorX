@@ -44,6 +44,7 @@ public static partial class FileInspector
         using var operation = InspectionOperation.Begin(options, retainUnknownDetection: true);
         using var timing = operation.Measure(InspectionStage.Detection);
         options = operation.Options;
+        declaredExtension = options.DeclaredExtensionOr(declaredExtension);
         ValidateLearnedClassificationMode(options);
         var learnedData = options.LearnedClassificationMode != LearnedClassificationMode.Off
             ? dataMemory ?? new ReadOnlyMemory<byte>(data.ToArray())
