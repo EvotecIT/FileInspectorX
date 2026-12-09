@@ -103,7 +103,7 @@ public static partial class FileInspector
         {
             input.RetainPosition();
             using var stream = input.OpenRead();
-            return DetectStreamCore(stream, options, System.IO.Path.GetExtension(input.Name).TrimStart('.'), input);
+            return DetectStreamCore(stream, options, options.DeclaredExtension(input.Name), input);
         }
         catch (Exception ex) when (options.LearnedClassificationMode == LearnedClassificationMode.Required &&
             ex is IOException or UnauthorizedAccessException)

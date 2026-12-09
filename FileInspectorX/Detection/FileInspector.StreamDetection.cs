@@ -27,7 +27,7 @@ public static partial class FileInspector
                 ? options
                 : WithoutLearnedClassification(options);
             using var fs = OpenReadShared(path);
-            var extDeclared = System.IO.Path.GetExtension(path)?.Trim('.').ToLowerInvariant();
+            var extDeclared = options.DeclaredExtension(path);
             ContentTypeDetectionResult? Finish(ContentTypeDetectionResult? result)
                 => ApplyLearnedClassification(result, fs, options);
             var det = DetectStreamCore(fs, deterministicOptions, extDeclared, input);
@@ -42,8 +42,7 @@ public static partial class FileInspector
                 }
             } catch { }
             // Special-case ETL: detect by magic (preferred) and optionally validate.
-            var ext = System.IO.Path.GetExtension(path)?.Trim('.').ToLowerInvariant();
-            bool declaredEtl = string.Equals(ext, "etl", StringComparison.OrdinalIgnoreCase);
+            bool declaredEtl = string.Equals(extDeclared, "etl", StringComparison.OrdinalIgnoreCase);
             bool magicOk = false;
             try { magicOk = TryMatchEtlMagic(fs); } catch { magicOk = false; }
             if (magicOk || declaredEtl)
@@ -120,7 +119,7 @@ public static partial class FileInspector
                 }
             }
             det = ApplyDeclaredBias(det, extDeclared);
-            TryValidateStructuredTextWithBudget(fs, det, skipAdmxAdml: true, extDeclared);
+            TryValidateStructuredText(fs, det, skipAdmxAdml: true, extDeclared);
             TryValidateAdmxAdmlXmlWellFormedness(fs, path, det, extDeclared);
             return Finish(det);
         } catch (OutOfMemoryException) { throw; }
@@ -148,7 +147,8 @@ public static partial class FileInspector
         {
             ContentTypeDetectionResult? result;
             using (operation.Measure(InspectionStage.Detection))
-                result = DetectStreamCore(OperationReadStream.Borrow(stream, operation.Options.CancellationToken), operation.Options, declaredExtension);
+                result = DetectStreamCore(OperationReadStream.Borrow(stream, operation.Options.CancellationToken), operation.Options,
+                    operation.Options.DeclaredExtensionOr(declaredExtension));
             return CompleteDetection(result);
         }
         finally
@@ -319,7 +319,7 @@ public static partial class FileInspector
             var enriched = Enrich(text, src, stream, options);
             var deterministic = ApplyDeclaredBias(enriched, declaredExtension);
             using var completeTextSample = nonSeekableEof ? new MemoryReadStream(srcMemory) : null;
-            TryValidateStructuredTextWithBudget(completeTextSample ?? stream, deterministic, skipAdmxAdml: false, declaredExtension);
+            TryValidateStructuredText(completeTextSample ?? stream, deterministic, skipAdmxAdml: false, declaredExtension);
             return ApplyLearnedClassification(deterministic, stream, options);
         }
         return Finish(Enrich(null, src, stream, options));

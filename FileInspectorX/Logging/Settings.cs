@@ -316,6 +316,13 @@ public class Settings {
     public static int XmlWellFormednessTimeoutMs { get; set; } = 4000;
 
     /// <summary>
+    /// Maximum file size in bytes for XML well-formedness checks of XML and declaration-less XML text.
+    /// Defaults to 100 MB, which is also the ceiling; values of 0 or less use the ceiling.
+    /// Larger XML is still detected, but its structure is reported as not validated.
+    /// </summary>
+    public static long XmlWellFormednessMaxBytes { get; set; } = 100L * 1024L * 1024L;
+
+    /// <summary>
     /// JS minified heuristic: minimum total characters to consider the heuristic.
     /// </summary>
     public static int JsMinifiedMinLength { get; set; } = 1024;

@@ -4,25 +4,21 @@ namespace FileInspectorX;
 
 public static partial class FileInspector
 {
-    private const int XmlValidationCharacterLimit = 10_000_000;
+    private const long MaxStructuredValidationBytes = 100L * 1024L * 1024L;
 
-    // Full validation differs from the signature scorer's quick XML-root probe.
-    private static StructuredValidationOutcome ValidateXmlWellFormed(string xml, out string? issue)
+    // The configured size limit for full XML well-formedness checks, never above the ceiling.
+    private static long XmlValidationMaxBytes
     {
-        if (string.IsNullOrWhiteSpace(xml))
+        get
         {
-            issue = "xml:validation-error";
-            return StructuredValidationOutcome.Failed;
+            long configured = OperationSettings.XmlWellFormednessMaxBytes;
+            return configured <= 0 || configured > MaxStructuredValidationBytes ? MaxStructuredValidationBytes : configured;
         }
-        if (xml.Length > XmlValidationCharacterLimit)
-        {
-            issue = "xml:validation-size-limit";
-            return StructuredValidationOutcome.Skipped;
-        }
-        return ValidateXmlWellFormed(settings => XmlReader.Create(new StringReader(xml), settings), xml.Length, out issue);
     }
 
-    private static StructuredValidationOutcome ValidateXmlWellFormed(Func<XmlReaderSettings, XmlReader> openReader, int sampleLength, out string? issue,
+    // Full validation differs from the signature scorer's quick XML-root probe.
+    // contentLength bounds the characters the reader may produce: no encoding yields more characters than bytes.
+    private static StructuredValidationOutcome ValidateXmlWellFormed(Func<XmlReaderSettings, XmlReader> openReader, long contentLength, out string? issue,
         bool genericXmlOnly = false, (string Name, string NamespaceUri)? requiredRoot = null, bool requireConnectSchema = false)
     {
         issue = "xml:validation-error";
@@ -30,7 +26,7 @@ public static partial class FileInspector
         {
             var settings = new XmlReaderSettings {
                 DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
-                MaxCharactersInDocument = Math.Min(XmlValidationCharacterLimit, Math.Max(1024L, (long)sampleLength * 4L)),
+                MaxCharactersInDocument = Math.Min(MaxStructuredValidationBytes, Math.Max(1024L, contentLength)),
                 MaxCharactersFromEntities = 1024
             };
             long timeoutTicks = TimeoutHelpers.GetTimeoutTicks(Math.Max(0, OperationSettings.XmlWellFormednessTimeoutMs));

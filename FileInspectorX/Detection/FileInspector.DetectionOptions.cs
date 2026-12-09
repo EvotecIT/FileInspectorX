@@ -37,8 +37,9 @@ public static partial class FileInspector
         /// </summary>
         public bool DetectOnly { get; set; } = false;
         /// <summary>
-        /// Optional name the file was supplied under, used for name checks (double extension, hidden or BiDi names,
-        /// well-known artifact names) when the file is read from a different path, such as a quarantine copy.
+        /// Optional name the file was supplied under, used when the file is read from a different path, such as a
+        /// quarantine copy. Its extension is the declared type for detection hints and structured-text validation,
+        /// and the name is used for name checks (double extension, hidden or BiDi names, well-known artifact names).
         /// Content is still read from the path passed to the inspection call. Directory parts are ignored.
         /// </summary>
         public string? DeclaredFileName { get; set; }
@@ -50,6 +51,14 @@ public static partial class FileInspector
             var name = System.IO.Path.GetFileName(declared!.Replace('\\', '/').TrimEnd('/'));
             return string.IsNullOrEmpty(name) ? path : name;
         }
+
+        // The declared type: the extension of the supplied name, otherwise of the path that is read.
+        internal string? DeclaredExtension(string path)
+            => System.IO.Path.GetExtension(NameForChecks(path))?.Trim('.').ToLowerInvariant();
+
+        // For stream and memory input: an explicit extension wins, otherwise the supplied name's extension.
+        internal string? DeclaredExtensionOr(string? explicitExtension)
+            => explicitExtension ?? (string.IsNullOrWhiteSpace(DeclaredFileName) ? null : DeclaredExtension(string.Empty));
 
         /// <summary>Include container analysis (ZIP/TAR summaries, inner-archive hints). Default true.</summary>
         public bool IncludeContainer { get; set; } = true;

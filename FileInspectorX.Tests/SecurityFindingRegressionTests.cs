@@ -394,13 +394,13 @@ public sealed class SecurityFindingRegressionTests
     }
 
     [Fact]
-    public void BudgetLimitedStructuredTextCannotReportFullValidationSuccess()
+    public void SizeLimitedStructuredTextCannotReportFullValidationSuccess()
     {
-        int previousBudget = Settings.DetectionReadBudgetBytes;
+        int previousLimit = Settings.JsonStructuralValidationMaxBytes;
         string path = Path.GetTempFileName() + ".json";
         try
         {
-            Settings.DetectionReadBudgetBytes = 64;
+            Settings.JsonStructuralValidationMaxBytes = 64;
             File.WriteAllText(path, "{\"ok\":true}".PadRight(64) + "attacker-controlled trailing bytes");
 
             var result = FileInspector.Detect(path);
@@ -410,7 +410,7 @@ public sealed class SecurityFindingRegressionTests
         }
         finally
         {
-            Settings.DetectionReadBudgetBytes = previousBudget;
+            Settings.JsonStructuralValidationMaxBytes = previousLimit;
             try { File.Delete(path); } catch { }
         }
     }
