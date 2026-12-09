@@ -18,6 +18,9 @@ internal static partial class Signatures
         if (TryMatchDicom(src, completeLength, out result)) return true;
         if (TryMatchOutlookNdb(src, completeLength, out result)) return true;
         if (TryMatchMatroska(src, completeLength, out result)) return true;
+        if (TryMatchWindowsThumbnailCache(src, completeLength, out result)) return true;
+        if (TryMatchAppleDouble(src, completeLength, out result)) return true;
+        if (TryMatchDsStore(src, completeLength, out result)) return true;
         result = null;
         return false;
     }

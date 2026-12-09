@@ -63,6 +63,10 @@ public static partial class FileInspector {
         // Treat common synonyms as equivalent (avoid false mismatches)
         static bool Equivalent(string a, string b) {
             if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+            // These names are accepted only after the content identifies the format.
+            if ((b.Equals("sqlite", StringComparison.OrdinalIgnoreCase) || b.Equals("thumbcache", StringComparison.OrdinalIgnoreCase)) &&
+                a.Equals("db", StringComparison.OrdinalIgnoreCase)) return true;
+            if (b.Equals("sqlite", StringComparison.OrdinalIgnoreCase) && a.Equals("sqlite3", StringComparison.OrdinalIgnoreCase)) return true;
             // .cer <-> .crt
             if ((a.Equals("cer", StringComparison.OrdinalIgnoreCase) && b.Equals("crt", StringComparison.OrdinalIgnoreCase)) ||
                 (a.Equals("crt", StringComparison.OrdinalIgnoreCase) && b.Equals("cer", StringComparison.OrdinalIgnoreCase))) return true;
