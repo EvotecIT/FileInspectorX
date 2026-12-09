@@ -12,7 +12,7 @@ public static partial class FileInspector
         try {
             // Stream names, rather than text stored in arbitrary payload sectors,
             // identify a compound-document subtype. Sector chains remain partial.
-            if (TryGetOleDirectoryNames(stream, out var names, out var rootClassId))
+            if (TryGetOleDirectoryNames(stream, out var names, out var rootClassId, out bool completeFlatDirectory))
             {
                 if (rootClassId == MsiPackageClassId)
                     return new ContentTypeDetectionResult { Extension = "msi", MimeType = "application/x-msi", Confidence = "Medium", Reason = "ole2:msi-cfbf;root-class-id;sector-chains-partial" };
@@ -27,18 +27,40 @@ public static partial class FileInspector
                 int hits = msiNames.Count(table => names.Contains(table, StringComparer.OrdinalIgnoreCase));
                 if (hasSummary && hits >= 2)
                     return new ContentTypeDetectionResult { Extension = "msi", MimeType = "application/x-msi", Confidence = "Medium", Reason = "ole2:msi-cfbf;sector-chains-partial" };
+                if (completeFlatDirectory && rootClassId == Guid.Empty && IsThumbnailCacheDirectory(names))
+                    return new ContentTypeDetectionResult { Extension = "thumbcache", MimeType = Signatures.WindowsThumbnailCacheMime, Confidence = "Medium", Reason = "ole2:thumbnail-cache-directory;stream-data-not-validated" };
             }
         } catch { }
         return null;
     }
 
     internal static bool TryGetOleDirectoryNames(Stream stream, out List<string> names)
-        => TryGetOleDirectoryNames(stream, out names, out _);
+        => TryGetOleDirectoryNames(stream, out names, out _, out _);
 
-    private static bool TryGetOleDirectoryNames(Stream stream, out List<string> names, out Guid? rootClassId)
+    private static bool IsThumbnailCacheDirectory(List<string> names)
+    {
+        bool hasCatalog = names.Contains("Catalog", StringComparer.OrdinalIgnoreCase);
+        bool hasThumbnail = false;
+        foreach (string name in names.Skip(1)) // The first entry is the root storage.
+        {
+            if (name.Equals("Catalog", StringComparison.OrdinalIgnoreCase) || name[0] is >= '\u0001' and <= '\u0005') continue;
+
+            int separator = name.IndexOf('_');
+            bool legacy = hasCatalog && name.Length <= 6 && name.All(c => c is >= '0' and <= '9');
+            bool modern = separator is >= 1 and <= 5 && name.Length - separator is >= 2 and <= 17 &&
+                name.Take(separator).All(c => c is >= '0' and <= '9') &&
+                name.Skip(separator + 1).All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
+            if (!legacy && !modern) return false;
+            hasThumbnail = true;
+        }
+        return hasThumbnail;
+    }
+
+    private static bool TryGetOleDirectoryNames(Stream stream, out List<string> names, out Guid? rootClassId, out bool completeFlatDirectory)
     {
         names = new List<string>();
         rootClassId = null;
+        completeFlatDirectory = false;
         long save = stream.CanSeek ? stream.Position : 0;
         try {
             if (!stream.CanSeek) return false;
@@ -86,6 +108,7 @@ public static partial class FileInspector
             int cur = dirStartSid;
             int maxSectors = Math.Min(64, (readBudget - bytesRead) / sectorSize);
             var visited = new HashSet<int>();
+            bool containsOnlyRootAndStreams = true;
             while (cur >= 0 && visited.Count < maxSectors && visited.Add(cur))
             {
                 long off = ((long)cur + 1) * sectorSize;
@@ -98,6 +121,8 @@ public static partial class FileInspector
                 {
                     int nameLen = dirSec[p + 0x40] | (dirSec[p + 0x41] << 8); // bytes
                     byte objectType = dirSec[p + 0x42];
+                    if (objectType is not (0 or 2) && !(objectType == 5 && cur == dirStartSid && p == 0))
+                        containsOnlyRootAndStreams = false;
                     if (objectType is 1 or 2 or 5 && nameLen >= 2 && nameLen <= 64 && (nameLen & 1) == 0 &&
                         dirSec[p + nameLen - 2] == 0 && dirSec[p + nameLen - 1] == 0)
                     {
@@ -120,6 +145,7 @@ public static partial class FileInspector
                 if (cur >= fat.Count) break;
                 cur = fat[cur];
             }
+            completeFlatDirectory = cur == -2 && rootClassId.HasValue && containsOnlyRootAndStreams;
             return names.Count > 0;
         } catch { return false; }
         finally { if (stream.CanSeek) stream.Seek(save, SeekOrigin.Begin); }

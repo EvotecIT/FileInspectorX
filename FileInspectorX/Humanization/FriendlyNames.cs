@@ -129,6 +129,7 @@ public static class FriendlyNames
             case "nupkg": return "NuGet package (NUPKG)";
             case "exe":  return "Windows executable (.exe)";
             case "dll":  return "Windows library (.dll)";
+            case "sys":  return "Windows native executable";
             case "parquet": return "Apache Parquet data file";
             case "ndb": return "Outlook data store (PST/OST)";
             case "pcap": return "Packet capture (PCAP)";
@@ -158,6 +159,10 @@ public static class FriendlyNames
             case "ipa":  return "iOS application archive (IPA)";
             case "evtx": return "Windows Event Log (EVTX)";
             case "sqlite": return "SQLite database";
+            case "ole2": return "OLE compound file";
+            case "thumbcache": return "Windows thumbnail cache";
+            case "ds_store": return "macOS Finder folder metadata";
+            case "appledouble": return "AppleDouble metadata sidecar";
             case "etl": return "Windows Trace Log (ETL)";
             case "pol": return "Group Policy Registry.pol file";
         }

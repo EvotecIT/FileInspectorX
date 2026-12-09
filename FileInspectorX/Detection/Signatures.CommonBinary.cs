@@ -294,7 +294,7 @@ internal static partial class Signatures
         if (major is not (3 or 4) || byteOrder != 0xFFFE ||
             (major == 3 ? sectorShift != 9 : sectorShift != 12) || miniSectorShift != 6 ||
             (major == 3 && directorySectorCount != 0) || fatSectorCount == 0 || firstDirectorySector >= 0xFFFFFFFA) return false;
-        result = BinaryResult("ole2", "application/vnd.ms-office", "ole2:compound-file-header");
+        result = BinaryResult("ole2", "application/x-ole-storage", "ole2:compound-file-header");
         result.Confidence = "Medium";
         result.Reason += ";sector-chains-not-validated";
         return true;
@@ -456,13 +456,14 @@ internal static partial class Signatures
         if (!IsCompatiblePeMachine(machine, optionalMagic)) return false;
         int minimumOptionalHeaderSize = optionalMagic == 0x10B ? 96 : 112;
         if (optionalHeaderSize < minimumOptionalHeaderSize) return false;
+        bool nativeSubsystem = peHeader.Length >= 94 && ReadUInt16LittleEndian(peHeader, 92) == 1;
+        string extension = (characteristics & 0x2000) != 0 ? "dll" : nativeSubsystem ? "sys" : "exe";
         if (peHeader.Length < 24 + minimumOptionalHeaderSize)
         {
             if (totalLength != long.MaxValue) return false;
-            string sampledExtension = (characteristics & 0x2000) != 0 ? "dll" : "exe";
             result = new ContentTypeDetectionResult
             {
-                Extension = sampledExtension,
+                Extension = extension,
                 MimeType = "application/x-msdownload",
                 Confidence = "Medium",
                 Reason = (optionalMagic == 0x20B ? "pe:pe32+" : "pe:pe32") + ";sampled-optional-header"
@@ -481,7 +482,6 @@ internal static partial class Signatures
             sizeOfImage == 0 || sizeOfImage % sectionAlignment != 0 ||
             sizeOfHeaders == 0 || sizeOfHeaders % fileAlignment != 0 ||
             sizeOfImage < sizeOfHeaders || sizeOfHeaders > totalLength || sizeOfHeaders < alignedSectionTableEnd) return false;
-        string extension = (characteristics & 0x2000) != 0 ? "dll" : "exe";
         result = new ContentTypeDetectionResult
         {
             Extension = extension,
