@@ -110,7 +110,7 @@ public sealed class InspectionOutcomesTests
     }
 
     [Fact]
-    public void InvalidValidationCompletedButBudgetLimitedValidationIsPartial()
+    public void InvalidValidationCompletedButSizeLimitedValidationIsPartial()
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
         try
@@ -122,7 +122,7 @@ public sealed class InspectionOutcomesTests
             Assert.Equal(InspectionOutcome.Complete, invalid.Outcome);
             Assert.True(Assert.Single(invalid.Metrics!.Stages, stage => stage.Stage == InspectionStage.StructuredValidation).Invocations >= 1);
             File.WriteAllText(path, "{\"ok\":true}".PadRight(64) + "trailing bytes");
-            var settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = 64 };
+            var settings = InspectionSettings.CaptureDefaults() with { JsonStructuralValidationMaxBytes = 64 };
             var limited = FileInspector.Inspect(path, new() { DetectOnly = true, Settings = settings });
             Assert.Equal(StructuredValidationOutcome.Skipped, limited.Detection!.StructuredValidation);
             Assert.Equal(InspectionStageStatus.Partial, Stage(limited, InspectionStage.StructuredValidation).Status);

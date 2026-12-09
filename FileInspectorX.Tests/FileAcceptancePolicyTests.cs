@@ -29,7 +29,7 @@ public sealed class FileAcceptancePolicyTests
         const string fileName = "inventory.rdf";
         var xml = Encoding.UTF8.GetBytes("<g:RDF xmlns:g='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><inventory></g:RDF>");
         var options = new FileInspector.DetectionOptions {
-            Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = 0 }
+            Settings = InspectionSettings.CaptureDefaults() with { XmlWellFormednessMaxBytes = 16 }
         };
 
         var analysis = FileInspector.Inspect(xml, options, fileName);
@@ -306,6 +306,95 @@ public sealed class FileAcceptancePolicyTests
         Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(result, file).Decision);
     }
 
+    // Larger than the default 1 MB detection read budget, like Azure AD Connect connector exports.
+    private const int LargeStructuredTextBytes = 2_600_000;
+
+    private static string LargeConnectorExport()
+    {
+        var xml = new StringBuilder("<ma-data>\r\n");
+        while (xml.Length < LargeStructuredTextBytes)
+            xml.Append("  <ma-partition-data><id>{6A8B0A43-1111-2222-3333-444455556666}</id><name>CN=Users,DC=example,DC=invalid</name></ma-partition-data>\r\n");
+        return xml.Append("</ma-data>\r\n").ToString();
+    }
+
+    private static string LargeJsonRecords(string separator)
+    {
+        var json = new StringBuilder();
+        while (json.Length < LargeStructuredTextBytes)
+            json.Append("{\"id\":1,\"name\":\"alpha beta\",\"enabled\":true}").Append(separator);
+        return json.ToString();
+    }
+
+    private static byte[] LargeStructuredText(string shape) => shape switch
+    {
+        "xml" => Encoding.UTF8.GetBytes(LargeConnectorExport()),
+        "xml-utf8-bom" => Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(LargeConnectorExport())).ToArray(),
+        "xml-utf16-bom" => Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(LargeConnectorExport())).ToArray(),
+        "xml-utf16" => Encoding.Unicode.GetBytes(LargeConnectorExport()),
+        "xml-declaration" => Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" + LargeConnectorExport()),
+        "xml-malformed" => Encoding.UTF8.GetBytes(LargeConnectorExport().Replace("</ma-data>", "</other>")),
+        "json" => Encoding.UTF8.GetBytes("[" + LargeJsonRecords(",\n") + "{\"id\":0}]"),
+        "ndjson" => Encoding.UTF8.GetBytes(LargeJsonRecords("\n")),
+        _ => throw new ArgumentOutOfRangeException(nameof(shape))
+    };
+
+    // The file on disk keeps the declared name, or carries a storage name with the declared name supplied separately.
+    private static FileAnalysis InspectAsDeclared(byte[] content, string declaredName, bool declaredOnlyThroughOptions)
+    {
+        string extension = declaredOnlyThroughOptions ? ".bin" : Path.GetExtension(declaredName);
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + extension);
+        try
+        {
+            File.WriteAllBytes(path, content);
+            return FileInspector.Inspect(path, new FileInspector.DetectionOptions
+            {
+                MagicHeaderBytes = 64,
+                DeclaredFileName = declaredOnlyThroughOptions ? declaredName : null
+            });
+        }
+        finally { TestHelpers.SafeDelete(path); }
+    }
+
+    [Theory]
+    [InlineData("xml", "Connector_export.xml", "application/xml", false)]
+    [InlineData("xml", "Connector_export.xml", "application/xml", true)]
+    [InlineData("xml-utf8-bom", "Connector_export.xml", "application/xml", true)]
+    [InlineData("xml-utf16-bom", "Connector_export.xml", "application/xml", false)]
+    [InlineData("xml-utf16-bom", "Connector_export.xml", "application/xml", true)]
+    [InlineData("xml-utf16", "Connector_export.xml", "application/xml", true)]
+    [InlineData("xml-declaration", "Connector_export.xml", "application/xml", false)]
+    [InlineData("json", "records.json", "application/json", false)]
+    [InlineData("ndjson", "records.ndjson", "application/x-ndjson", false)]
+    public void WellFormedStructuredTextLargerThanTheReadBudgetIsValidatedAsDeclared(string shape, string declaredName, string mime, bool declaredOnlyThroughOptions)
+    {
+        var analysis = InspectAsDeclared(LargeStructuredText(shape), declaredName, declaredOnlyThroughOptions);
+
+        Assert.StartsWith(mime, analysis.Detection?.MimeType);
+        Assert.Equal(StructuredValidationOutcome.Passed, analysis.Detection?.StructuredValidation);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, declaredName).Decision);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MalformedXmlLargerThanTheReadBudgetIsNotAccepted(bool declaredOnlyThroughOptions)
+    {
+        var analysis = InspectAsDeclared(LargeStructuredText("xml-malformed"), "Connector_export.xml", declaredOnlyThroughOptions);
+
+        Assert.NotEqual(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, "Connector_export.xml").Decision);
+    }
+
+    [Theory]
+    [InlineData("<rule><id>demo</id></rule>", "SynchronizationRule_demo.xml", "xml")]
+    [InlineData("# Notes\n\n- first **item**\n- second item\n", "notes.md", "md")]
+    public void DeclaredFileNameSuppliesTheDeclaredTypeForDetection(string content, string declaredName, string extension)
+    {
+        var analysis = InspectAsDeclared(Encoding.UTF8.GetBytes(content), declaredName, declaredOnlyThroughOptions: true);
+
+        Assert.Equal(extension, analysis.Detection?.Extension);
+        Assert.Equal(FileAcceptanceDecision.Accepted, FileInspector.EvaluateAcceptance(analysis, declaredName).Decision);
+    }
+
     [Fact]
     public void ShortUtf16JsonScalarPreservesItsDetectedEncoding()
     {
@@ -385,15 +474,12 @@ public sealed class FileAcceptancePolicyTests
         finally { File.Delete(path); }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void JsonLinesReadLimitIsReportedBeforeDecodingAPartialCharacter(bool disabledBudget)
+    [Fact]
+    public void JsonLinesSizeLimitIsReportedBeforeDecodingAPartialCharacter()
     {
         const string file = "events.jsonl";
         const string prefix = "{\"value\":1}\n{\"value\":2}\n{\"value\":\"";
-        int budget = disabledBudget ? 0 : Encoding.UTF8.GetByteCount(prefix) + 1;
-        var settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = budget };
+        var settings = InspectionSettings.CaptureDefaults() with { JsonStructuralValidationMaxBytes = Encoding.UTF8.GetByteCount(prefix) + 1 };
         var bytes = Encoding.UTF8.GetBytes(prefix + "ń\"}\n");
         var result = FileInspector.Inspect(bytes,
             new() { IncludePermissions = false, IncludeAuthenticode = false, IncludeShellProperties = false, Settings = settings }, file);
@@ -532,7 +618,7 @@ public sealed class FileAcceptancePolicyTests
         var xml = sizeLimit ? "<?xml version='1.0'?><root>" + new string(' ', 2048) + "</root>" :
             "<?xml version='1.0'?>" + string.Concat(Enumerable.Repeat("<n>", 260)) + string.Concat(Enumerable.Repeat("</n>", 260));
         var options = new FileInspector.DetectionOptions { IncludePermissions = false, IncludeAuthenticode = false,
-            Settings = InspectionSettings.CaptureDefaults() with { DetectionReadBudgetBytes = sizeLimit ? 128 : 32768 } };
+            Settings = InspectionSettings.CaptureDefaults() with { XmlWellFormednessMaxBytes = sizeLimit ? 128 : 32768 } };
         var analysis = FileInspector.Inspect(Encoding.UTF8.GetBytes(xml), options, "document.xml");
         var reason = sizeLimit ? "xml:validation-size-limit" : "xml:validation-depth-limit";
         Assert.Contains(reason, analysis.StageOutcomes.Single(stage => stage.Stage == InspectionStage.StructuredValidation).Issues);

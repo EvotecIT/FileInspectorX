@@ -63,6 +63,7 @@ public sealed partial record InspectionSettings
             NetCdfNameMaxBytes = Settings.NetCdfNameMaxBytes,
             AdmxAdmlXmlWellFormednessMaxBytes = Settings.AdmxAdmlXmlWellFormednessMaxBytes,
             XmlWellFormednessTimeoutMs = Settings.XmlWellFormednessTimeoutMs,
+            XmlWellFormednessMaxBytes = Settings.XmlWellFormednessMaxBytes,
             JsMinifiedMinLength = Settings.JsMinifiedMinLength,
             JsMinifiedAvgLineThreshold = Settings.JsMinifiedAvgLineThreshold,
             JsMinifiedDensityThreshold = Settings.JsMinifiedDensityThreshold,

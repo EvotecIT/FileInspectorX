@@ -102,7 +102,7 @@ public static partial class FileInspector
         }
     }
 
-    private static void TryValidateStructuredTextWithBudget(Stream? stream, ContentTypeDetectionResult? det, bool skipAdmxAdml, string? declaredExtension = null)
+    private static void TryValidateStructuredText(Stream? stream, ContentTypeDetectionResult? det, bool skipAdmxAdml, string? declaredExtension = null)
     {
         if (det == null) return;
         bool rdfXml = string.Equals(det.MimeType, Signatures.RdfXmlMime, StringComparison.Ordinal);
@@ -139,7 +139,6 @@ public static partial class FileInspector
         bool jsonLines = ext == "ndjson" || tryDeclaredLines;
         bool knownJson = ext is "json" or "ndjson";
         bool validateJson = knownJson || tryDeclaredJson || jsonLines;
-        string? knownFormat = knownJson ? "json" : (tryXmlSubtype || rdfXml) && ext == "xml" ? "xml" : null;
         if (!tryDeclaredLines && !tryXmlSubtype && ext is ("xml" or "json" or "ndjson") &&
             det.StructuredValidation == StructuredValidationOutcome.Passed)
             return;
@@ -152,32 +151,124 @@ public static partial class FileInspector
             return;
         }
 
-        const long MaxStructuredValidationBytes = 100L * 1024L * 1024L;
         using var timing = InspectionOperation.Current?.Measure(InspectionStage.StructuredValidation);
-        long budget = OperationSettings.DetectionReadBudgetBytes;
-        if (budget <= 0)
+        long len;
+        try { len = stream.Length; }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
-            if (knownFormat != null) MarkStructuredValidationSkipped(det, knownFormat + ":validation-size-limit");
+            MarkValidationUnavailable(det);
             return;
         }
-        if (budget > MaxStructuredValidationBytes) budget = MaxStructuredValidationBytes;
-
-        long len = -1;
-        try { len = stream.Length; } catch { len = -1; }
-        if ((tryXmlWithoutDeclaration || tryXmlSubtype || tryDeclaredJson || tryDeclaredLines) && (len <= 0 || len > budget))
-        {
-            if (knownFormat != null) MarkStructuredValidationSkipped(det, knownFormat + ":validation-size-limit");
-            return;
-        }
-        long readBytes = budget;
-        bool budgetLimited = len > 0 && len > budget;
-        if (len > 0) readBytes = Math.Min(len, budget);
-        if (readBytes <= 0) return;
+        if (len <= 0) return;
 
         long pos = 0;
         try { pos = stream.Position; } catch { pos = 0; }
-        byte[] buffer = new byte[(int)Math.Min(readBytes, int.MaxValue)];
-        int n = 0;
+        try
+        {
+            if (validateJson)
+                ValidateJsonText(stream, det, len, knownJson, tryDeclaredJson, tryDeclaredLines, jsonLines);
+            else
+                ValidateXmlText(stream, det, len, ext, declared, rdfXml, tryXmlWithoutDeclaration, tryXmlSubtype, tryAmbiguousHtmlAsXml, policyRoot, tryConnectSchema);
+        }
+        finally
+        {
+            try { stream.Seek(pos, SeekOrigin.Begin); } catch { /* ignore */ }
+        }
+    }
+
+    // XML is checked by streaming the whole content through XmlReader, bounded by the XML
+    // validation size limit rather than the detection read budget, so large files get the
+    // same verdict as small ones.
+    private static void ValidateXmlText(Stream stream, ContentTypeDetectionResult det, long len, string ext, string? declared, bool rdfXml,
+        bool tryXmlWithoutDeclaration, bool tryXmlSubtype, bool tryAmbiguousHtmlAsXml,
+        (string Name, string NamespaceUri)? policyRoot, bool tryConnectSchema)
+    {
+        bool knownXml = rdfXml || ext is "xml" or "admx" or "adml";
+        if (len > XmlValidationMaxBytes)
+        {
+            // A refinement guess needs complete proof; a known XML type keeps its type but is not validated.
+            if (knownXml) MarkStructuredValidationSkipped(det, "xml:validation-size-limit");
+            return;
+        }
+
+        StructuredValidationOutcome Validate(Func<System.Xml.XmlReaderSettings, System.Xml.XmlReader> open, out string? issue,
+            bool genericXmlOnly = false, (string Name, string NamespaceUri)? requiredRoot = null, bool requireConnectSchema = false)
+        {
+            stream.Seek(0, SeekOrigin.Begin);
+            return ValidateXmlWellFormed(open, len, out issue, genericXmlOnly, requiredRoot, requireConnectSchema);
+        }
+
+        try
+        {
+            if (rdfXml)
+            {
+                var validation = Validate(settings => System.Xml.XmlReader.Create(stream, settings), out var issue,
+                    requiredRoot: ("RDF", Signatures.RdfXmlNamespace));
+                RecordXmlValidation(det, validation, issue);
+                return;
+            }
+
+            if (tryXmlWithoutDeclaration || tryXmlSubtype)
+            {
+                // Bytes go straight to XmlReader so it applies the BOM, the declared encoding and strict decoding.
+                if (Validate(settings => System.Xml.XmlReader.Create(stream, settings), out _, genericXmlOnly: true,
+                        requiredRoot: policyRoot, requireConnectSchema: tryConnectSchema) == StructuredValidationOutcome.Passed)
+                {
+                    if (tryAmbiguousHtmlAsXml)
+                    {
+                        // This HTML evidence came only from treating XML character
+                        // data as tags. Keep other independently detected candidates.
+                        det.Candidates = det.Candidates?.Where(candidate => candidate.Extension != "html").ToArray();
+                        det.Alternatives = det.Alternatives?.Where(candidate => candidate.Extension != "html").ToArray();
+                        det.IsDangerous = DangerousExtensions.IsDangerous("xml");
+                    }
+                    ApplyValidatedTextType(det, tryXmlSubtype ? declared! : "xml");
+                }
+                else if (ext == "xml")
+                {
+                    // A failed subtype guess still needs ordinary XML validation on the original bytes.
+                    var validation = Validate(settings => System.Xml.XmlReader.Create(stream, settings), out var issue);
+                    RecordXmlValidation(det, validation, issue);
+                }
+                return;
+            }
+
+            // Content already detected as XML is decoded the way detection read it, so an
+            // inaccurate encoding declaration does not fail an otherwise readable document.
+            stream.Seek(0, SeekOrigin.Begin);
+            byte[] head = new byte[(int)Math.Min(len, 2048)];
+            int headCount = ReadAvailable(stream, head, 0, head.Length);
+            var encoding = DetectSampleEncoding(head, headCount, out int bomSkip);
+            var xmlValidation = Validate(settings =>
+            {
+                stream.Seek(bomSkip, SeekOrigin.Begin);
+                var text = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: false, bufferSize: 81920, leaveOpen: true);
+                settings.CloseInput = true;
+                return System.Xml.XmlReader.Create(text, settings);
+            }, out var validationReason);
+            RecordXmlValidation(det, xmlValidation, validationReason);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+        {
+            if (knownXml) MarkValidationUnavailable(det);
+        }
+    }
+
+    // JSON validation works on decoded text, so it reads the content into memory up to the JSON validation size limit.
+    private static void ValidateJsonText(Stream stream, ContentTypeDetectionResult det, long len,
+        bool knownJson, bool tryDeclaredJson, bool tryDeclaredLines, bool jsonLines)
+    {
+        long cap = OperationSettings.JsonStructuralValidationMaxBytes > 0
+            ? Math.Min(OperationSettings.JsonStructuralValidationMaxBytes, MaxStructuredValidationBytes)
+            : MaxStructuredValidationBytes;
+        if (len > cap)
+        {
+            if (knownJson) MarkStructuredValidationSkipped(det, "json:validation-size-limit");
+            return;
+        }
+
+        byte[] buffer = new byte[(int)len];
+        int n;
         try
         {
             stream.Seek(0, SeekOrigin.Begin);
@@ -188,57 +279,14 @@ public static partial class FileInspector
             MarkValidationUnavailable(det);
             return;
         }
-        finally
+        if (n < len)
         {
-            try { stream.Seek(pos, SeekOrigin.Begin); } catch { /* ignore */ }
-        }
-
-        bool complete = len > 0 && n >= len;
-        if ((validateJson || tryXmlSubtype || rdfXml) && !complete)
-        {
-            if (knownFormat != null)
-                MarkStructuredValidationSkipped(det, knownFormat + (budgetLimited ? ":validation-size-limit" : ":validation-incomplete"));
-            return;
-        }
-        if (n <= 0) return;
-
-        if (rdfXml)
-        {
-            using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
-            var validation = ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n,
-                out var issue, requiredRoot: ("RDF", Signatures.RdfXmlNamespace));
-            RecordXmlValidation(det, validation, issue, budgetLimited: false);
-            return;
-        }
-
-        if (tryXmlWithoutDeclaration || tryXmlSubtype)
-        {
-            if (!complete) return;
-            using var xmlBytes = new MemoryStream(buffer, 0, n, writable: false);
-            if (ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out _, genericXmlOnly: true, requiredRoot: policyRoot, requireConnectSchema: tryConnectSchema) == StructuredValidationOutcome.Passed)
-            {
-                if (tryAmbiguousHtmlAsXml)
-                {
-                    // This HTML evidence came only from treating XML character
-                    // data as tags. Keep other independently detected candidates.
-                    det.Candidates = det.Candidates?.Where(candidate => candidate.Extension != "html").ToArray();
-                    det.Alternatives = det.Alternatives?.Where(candidate => candidate.Extension != "html").ToArray();
-                    det.IsDangerous = DangerousExtensions.IsDangerous("xml");
-                }
-                ApplyValidatedTextType(det, tryXmlSubtype ? declared! : "xml");
-            }
-            else if (ext == "xml")
-            {
-                // A failed subtype guess still needs ordinary XML validation on the original bytes.
-                xmlBytes.Position = 0;
-                var validation = ValidateXmlWellFormed(settings => System.Xml.XmlReader.Create(xmlBytes, settings), n, out var issue);
-                RecordXmlValidation(det, validation, issue, budgetLimited: false);
-            }
+            if (knownJson) MarkStructuredValidationSkipped(det, "json:validation-incomplete");
             return;
         }
 
         string sample;
-        try { sample = DecodeTextSample(buffer, n, strict: validateJson); }
+        try { sample = DecodeTextSample(buffer, n, strict: true); }
         catch (DecoderFallbackException)
         {
             if (knownJson)
@@ -250,64 +298,45 @@ public static partial class FileInspector
         }
         if (string.IsNullOrWhiteSpace(sample)) return;
 
-        if (validateJson)
+        bool jsonValid = JsonStructureValidator.TryValidate(sample, n, out bool jsonSkipped, allowScalar: tryDeclaredJson, newlineDelimited: jsonLines);
+        if (jsonValid && (tryDeclaredJson || tryDeclaredLines))
         {
-            bool jsonValid = JsonStructureValidator.TryValidate(sample, n, out bool jsonSkipped, allowScalar: tryDeclaredJson, newlineDelimited: jsonLines);
-            if (jsonValid && (tryDeclaredJson || tryDeclaredLines))
-            {
-                ApplyValidatedTextType(det, jsonLines ? "ndjson" : "json");
-            }
-            if (!jsonValid)
-            {
-                if (!knownJson) return;
-                if (jsonSkipped)
-                {
-                    MarkStructuredValidationSkipped(det, OperationSettings.JsonStructuralValidationEnabled ? "json:validation-limit" : "json:validation-disabled");
-                    return;
-                }
-                det.Confidence = "Low";
-                const string error = "json:validation-error";
-                if (det.Reason?.IndexOf(error, StringComparison.Ordinal) is null or < 0)
-                    det.Reason = AppendReason(det.Reason, error);
-                det.ValidationStatus = "failed";
-                if (det.Score.HasValue) det.Score = ScoreFromConfidence(det.Confidence);
-            }
-            else
-            {
-                det.ValidationStatus = "passed";
-                det.ValidationIssues = Array.Empty<string>();
-                if (!jsonLines && Signatures.TryGetGltfAssetVersion(Encoding.UTF8.GetBytes(sample), out var version))
-                {
-                    det.Extension = "gltf";
-                    det.MimeType = "model/gltf+json";
-                    det.Confidence = "Medium";
-                    det.Reason = "gltf:json";
-                    det.ReasonDetails = "gltf:asset-version-" + version + ";schema-not-validated";
-                    det.Score = ScoreFromConfidence(det.Confidence);
-                    det.Candidates = new[] { CreateCandidate(det) };
-                    det.Alternatives = null;
-                }
-            }
-            return;
+            ApplyValidatedTextType(det, jsonLines ? "ndjson" : "json");
         }
-
-        // xml/admx/adml
-        string? root = TryGetXmlRootName(sample);
-        bool xmlComplete = complete || LooksLikeCompleteXml(sample, root);
-        if (!xmlComplete)
+        if (!jsonValid)
         {
-            if (budgetLimited && string.IsNullOrEmpty(det.ValidationStatus))
+            if (!knownJson) return;
+            if (jsonSkipped)
             {
-                det.ValidationStatus = "skipped";
-                det.ValidationIssues = new[] { "xml:validation-size-limit" };
+                MarkStructuredValidationSkipped(det, OperationSettings.JsonStructuralValidationEnabled ? "json:validation-limit" : "json:validation-disabled");
+                return;
             }
-            return;
+            det.Confidence = "Low";
+            const string error = "json:validation-error";
+            if (det.Reason?.IndexOf(error, StringComparison.Ordinal) is null or < 0)
+                det.Reason = AppendReason(det.Reason, error);
+            det.ValidationStatus = "failed";
+            if (det.Score.HasValue) det.Score = ScoreFromConfidence(det.Confidence);
         }
-        var xmlValidation = ValidateXmlWellFormed(sample, out var validationReason);
-        RecordXmlValidation(det, xmlValidation, validationReason, budgetLimited);
+        else
+        {
+            det.ValidationStatus = "passed";
+            det.ValidationIssues = Array.Empty<string>();
+            if (!jsonLines && Signatures.TryGetGltfAssetVersion(Encoding.UTF8.GetBytes(sample), out var version))
+            {
+                det.Extension = "gltf";
+                det.MimeType = "model/gltf+json";
+                det.Confidence = "Medium";
+                det.Reason = "gltf:json";
+                det.ReasonDetails = "gltf:asset-version-" + version + ";schema-not-validated";
+                det.Score = ScoreFromConfidence(det.Confidence);
+                det.Candidates = new[] { CreateCandidate(det) };
+                det.Alternatives = null;
+            }
+        }
     }
 
-    private static void RecordXmlValidation(ContentTypeDetectionResult det, StructuredValidationOutcome xmlValidation, string? validationReason, bool budgetLimited)
+    private static void RecordXmlValidation(ContentTypeDetectionResult det, StructuredValidationOutcome xmlValidation, string? validationReason)
     {
         if (xmlValidation != StructuredValidationOutcome.Passed)
         {
@@ -326,8 +355,8 @@ public static partial class FileInspector
         }
         else
         {
-            det.ValidationStatus = budgetLimited ? "skipped" : "passed";
-            det.ValidationIssues = budgetLimited ? new[] { "xml:validation-size-limit" } : Array.Empty<string>();
+            det.ValidationStatus = "passed";
+            det.ValidationIssues = Array.Empty<string>();
         }
     }
 
@@ -361,54 +390,7 @@ public static partial class FileInspector
     private static string DecodeTextSample(byte[] buffer, int count, bool strict = false)
     {
         if (buffer == null || count <= 0) return string.Empty;
-        int bomSkip = 0;
-        System.Text.Encoding enc = System.Text.Encoding.UTF8;
-        if (count >= 4 && buffer[0] == 0xFF && buffer[1] == 0xFE && buffer[2] == 0x00 && buffer[3] == 0x00)
-        {
-            enc = new System.Text.UTF32Encoding(false, true);
-            bomSkip = 4;
-        }
-        else if (count >= 4 && buffer[0] == 0x00 && buffer[1] == 0x00 && buffer[2] == 0xFE && buffer[3] == 0xFF)
-        {
-            enc = new System.Text.UTF32Encoding(true, true);
-            bomSkip = 4;
-        }
-        else if (count >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
-        {
-            enc = System.Text.Encoding.Unicode;
-            bomSkip = 2;
-        }
-        else if (count >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF)
-        {
-            enc = System.Text.Encoding.BigEndianUnicode;
-            bomSkip = 2;
-        }
-        else if (count >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
-        {
-            enc = System.Text.Encoding.UTF8;
-            bomSkip = 3;
-        }
-        else
-        {
-            int scan = Math.Min(count, 2048);
-            int nulTotal = 0;
-            int nulEven = 0;
-            int nulOdd = 0;
-            for (int i = 0; i < scan; i++)
-            {
-                if (buffer[i] == 0x00)
-                {
-                    nulTotal++;
-                    if ((i & 1) == 0) nulEven++; else nulOdd++;
-                }
-            }
-            if (nulTotal > 0 && ((double)nulTotal / scan) >= 0.2)
-            {
-                if (nulOdd > nulEven * 4) enc = System.Text.Encoding.Unicode;
-                else if (nulEven > nulOdd * 4) enc = System.Text.Encoding.BigEndianUnicode;
-            }
-        }
-
+        var enc = DetectSampleEncoding(buffer, count, out int bomSkip);
         if (bomSkip >= count) return string.Empty;
         int len = count - bomSkip;
         if (len == 0) return string.Empty;
@@ -417,52 +399,61 @@ public static partial class FileInspector
         return enc.GetString(buffer, bomSkip, len);
     }
 
+    // Picks the text encoding from a byte order mark, or from the NUL pattern of BOM-less UTF-16; UTF-8 otherwise.
+    private static Encoding DetectSampleEncoding(byte[] buffer, int count, out int bomSkip)
+    {
+        bomSkip = 0;
+        if (count >= 4 && buffer[0] == 0xFF && buffer[1] == 0xFE && buffer[2] == 0x00 && buffer[3] == 0x00)
+        {
+            bomSkip = 4;
+            return new UTF32Encoding(false, true);
+        }
+        if (count >= 4 && buffer[0] == 0x00 && buffer[1] == 0x00 && buffer[2] == 0xFE && buffer[3] == 0xFF)
+        {
+            bomSkip = 4;
+            return new UTF32Encoding(true, true);
+        }
+        if (count >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE)
+        {
+            bomSkip = 2;
+            return Encoding.Unicode;
+        }
+        if (count >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF)
+        {
+            bomSkip = 2;
+            return Encoding.BigEndianUnicode;
+        }
+        if (count >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
+        {
+            bomSkip = 3;
+            return Encoding.UTF8;
+        }
+        int scan = Math.Min(count, 2048);
+        int nulTotal = 0;
+        int nulEven = 0;
+        int nulOdd = 0;
+        for (int i = 0; i < scan; i++)
+        {
+            if (buffer[i] == 0x00)
+            {
+                nulTotal++;
+                if ((i & 1) == 0) nulEven++; else nulOdd++;
+            }
+        }
+        if (nulTotal > 0 && ((double)nulTotal / scan) >= 0.2)
+        {
+            if (nulOdd > nulEven * 4) return Encoding.Unicode;
+            if (nulEven > nulOdd * 4) return Encoding.BigEndianUnicode;
+        }
+        return Encoding.UTF8;
+    }
+
     private static int ScoreFromConfidence(string? confidence)
     {
         if (string.Equals(confidence, "High", StringComparison.OrdinalIgnoreCase)) return 90;
         if (string.Equals(confidence, "Medium", StringComparison.OrdinalIgnoreCase)) return 70;
         if (string.Equals(confidence, "Low", StringComparison.OrdinalIgnoreCase)) return 50;
         return 40;
-    }
-
-    private static bool LooksLikeCompleteXml(string s, string? rootName)
-    {
-        if (string.IsNullOrWhiteSpace(s)) return false;
-        var lower = s.ToLowerInvariant();
-        if (!lower.Contains("</")) return false;
-        if (!lower.TrimEnd().EndsWith(">")) return false;
-        if (!string.IsNullOrEmpty(rootName))
-        {
-            var rootLower = rootName!.ToLowerInvariant();
-            return lower.Contains("</" + rootLower);
-        }
-        return true;
-    }
-
-    private static string? TryGetXmlRootName(string s)
-    {
-        if (string.IsNullOrEmpty(s)) return null;
-        int i = 0;
-        while (i < s.Length)
-        {
-            int lt = s.IndexOf('<', i);
-            if (lt < 0 || lt + 1 >= s.Length) return null;
-            char next = s[lt + 1];
-            if (next == '?' || next == '!')
-            {
-                int gt = s.IndexOf('>', lt + 2);
-                if (gt < 0) return null;
-                i = gt + 1;
-                continue;
-            }
-            int start = lt + 1;
-            while (start < s.Length && char.IsWhiteSpace(s[start])) start++;
-            int end = start;
-            while (end < s.Length && (char.IsLetterOrDigit(s[end]) || s[end] == ':' || s[end] == '_' || s[end] == '-')) end++;
-            if (end > start) return s.Substring(start, end - start);
-            i = lt + 1;
-        }
-        return null;
     }
 
     private static void MarkValidationUnavailable(ContentTypeDetectionResult detection)

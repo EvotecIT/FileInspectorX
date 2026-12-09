@@ -46,6 +46,7 @@ internal static class OperationSettings
     internal static int NetCdfNameMaxBytes => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.NetCdfNameMaxBytes : Settings.NetCdfNameMaxBytes;
     internal static long AdmxAdmlXmlWellFormednessMaxBytes => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.AdmxAdmlXmlWellFormednessMaxBytes : Settings.AdmxAdmlXmlWellFormednessMaxBytes;
     internal static int XmlWellFormednessTimeoutMs => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.XmlWellFormednessTimeoutMs : Settings.XmlWellFormednessTimeoutMs;
+    internal static long XmlWellFormednessMaxBytes => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.XmlWellFormednessMaxBytes : Settings.XmlWellFormednessMaxBytes;
     internal static int JsMinifiedMinLength => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.JsMinifiedMinLength : Settings.JsMinifiedMinLength;
     internal static int JsMinifiedAvgLineThreshold => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.JsMinifiedAvgLineThreshold : Settings.JsMinifiedAvgLineThreshold;
     internal static double JsMinifiedDensityThreshold => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.JsMinifiedDensityThreshold : Settings.JsMinifiedDensityThreshold;

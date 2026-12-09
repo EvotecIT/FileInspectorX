@@ -26,7 +26,7 @@ public static partial class FileInspector
         {
             if (detection.Extension == "ole2")
                 return TryRefineOle2Subtype(stream) ?? detection;
-            TryValidateStructuredTextWithBudget(stream, detection, skipAdmxAdml: false, declaredExtension);
+            TryValidateStructuredText(stream, detection, skipAdmxAdml: false, declaredExtension);
             return detection;
         }
     }

@@ -124,4 +124,7 @@ public sealed partial record InspectionSettings
 
     /// <inheritdoc cref="Settings.XmlWellFormednessTimeoutMs"/>
     public int XmlWellFormednessTimeoutMs { get; init; }
+
+    /// <inheritdoc cref="Settings.XmlWellFormednessMaxBytes"/>
+    public long XmlWellFormednessMaxBytes { get; init; }
 }
