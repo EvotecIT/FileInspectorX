@@ -258,6 +258,28 @@ public sealed class TenthReviewRegressionTests
         stream.WriteByte((byte)value);
     }
 
+    [Theory]
+    [InlineData(160, false, "sys")]
+    [InlineData(164, false, "exe")]
+    [InlineData(160, true, "dll")]
+    public void SampledWindowsPeUsesNativeSubsystemWhenTheFieldIsPresent(int peOffset, bool dll, string expected)
+    {
+        byte[] bytes = TestHelpers.CreateMinimalPe(dll);
+        Array.Copy(bytes, 128, bytes, peOffset, bytes.Length - peOffset);
+        bytes[0x3c] = (byte)peOffset;
+        bytes[peOffset + 92] = 1;
+
+        using var stream = new NonSeekableReadStream(bytes);
+        var options = new FileInspector.DetectionOptions
+        {
+            Settings = InspectionSettings.CaptureDefaults() with { HeaderReadBytes = 256 }
+        };
+        var detection = FileInspector.Detect(stream, options);
+
+        Assert.Equal(expected, detection?.Extension);
+        Assert.Contains("sampled-optional-header", detection?.Reason);
+    }
+
     private sealed class NonSeekableReadStream : Stream
     {
         private readonly MemoryStream _inner;

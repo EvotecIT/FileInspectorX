@@ -456,13 +456,14 @@ internal static partial class Signatures
         if (!IsCompatiblePeMachine(machine, optionalMagic)) return false;
         int minimumOptionalHeaderSize = optionalMagic == 0x10B ? 96 : 112;
         if (optionalHeaderSize < minimumOptionalHeaderSize) return false;
+        bool nativeSubsystem = peHeader.Length >= 94 && ReadUInt16LittleEndian(peHeader, 92) == 1;
+        string extension = (characteristics & 0x2000) != 0 ? "dll" : nativeSubsystem ? "sys" : "exe";
         if (peHeader.Length < 24 + minimumOptionalHeaderSize)
         {
             if (totalLength != long.MaxValue) return false;
-            string sampledExtension = (characteristics & 0x2000) != 0 ? "dll" : "exe";
             result = new ContentTypeDetectionResult
             {
-                Extension = sampledExtension,
+                Extension = extension,
                 MimeType = "application/x-msdownload",
                 Confidence = "Medium",
                 Reason = (optionalMagic == 0x20B ? "pe:pe32+" : "pe:pe32") + ";sampled-optional-header"
@@ -481,8 +482,6 @@ internal static partial class Signatures
             sizeOfImage == 0 || sizeOfImage % sectionAlignment != 0 ||
             sizeOfHeaders == 0 || sizeOfHeaders % fileAlignment != 0 ||
             sizeOfImage < sizeOfHeaders || sizeOfHeaders > totalLength || sizeOfHeaders < alignedSectionTableEnd) return false;
-        ushort subsystem = ReadUInt16LittleEndian(peHeader, 92);
-        string extension = (characteristics & 0x2000) != 0 ? "dll" : subsystem == 1 ? "sys" : "exe";
         result = new ContentTypeDetectionResult
         {
             Extension = extension,
