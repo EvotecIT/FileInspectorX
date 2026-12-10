@@ -24,5 +24,6 @@
     <PackageReference Include="OfficeIMO.Reader.Pdf" Version="3.6.2" />
     <PackageReference Include="OfficeIMO.Reader.OpenDocument" Version="3.6.2" />
     <PackageReference Include="OfficeIMO.Reader.Rtf" Version="3.6.2" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 </Project>
