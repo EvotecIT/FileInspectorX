@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsPackable>false</IsPackable>
-    <VersionPrefix>1.1.14</VersionPrefix>
+    <VersionPrefix>1.1.15</VersionPrefix>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../FileInspectorX/FileInspectorX.csproj" />
