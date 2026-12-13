@@ -97,6 +97,7 @@ public static partial class FileInspector
                 if (Signatures.TryMatchDerCertificate(cryptoMemory, out var der)) return Finish(Enrich(der, data, null, options));
             }
         }
+        if (Signatures.TryMatchOfflineLicense(data, data.Length, null, out var license)) return Finish(Enrich(license, data, null, options));
         if (Signatures.TryMatchOpenPgpBinary(data, out var pgpbin)) return Finish(Enrich(pgpbin, data, null, options));
         if (Signatures.TryMatchKeePassKdbx(data, out var kdbx)) return Finish(Enrich(kdbx, data, null, options));
         if (Signatures.TryMatch7z(data, out var _7z)) return Finish(Enrich(_7z, data, null, options));

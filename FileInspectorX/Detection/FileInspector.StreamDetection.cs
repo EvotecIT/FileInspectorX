@@ -283,6 +283,7 @@ public static partial class FileInspector
         if (Signatures.TryMatchPkcs12(cryptoMemory, out var p12)) return Finish(Enrich(p12, src, stream, options));
         if (Signatures.TryMatchPkcs7SignedData(cryptoMemory, out var pkcs7)) return Finish(Enrich(pkcs7, src, stream, options));
         if (Signatures.TryMatchDerCertificate(cryptoMemory, out var der)) return Finish(Enrich(der, src, stream, options));
+        if (Signatures.TryMatchOfflineLicense(src, completeLength, stream, out var license)) return Finish(Enrich(license, src, stream, options));
         if (Signatures.TryMatchOpenPgpBinary(src, out var pgpbin)) return Finish(Enrich(pgpbin, src, stream, options));
         if (Signatures.TryMatchKeePassKdbx(src, out var kdbx)) return Finish(Enrich(kdbx, src, stream, options));
         if (Signatures.TryMatch7z(src, out var _7z)) return Finish(Enrich(_7z, src, stream, options));

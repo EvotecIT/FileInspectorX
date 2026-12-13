@@ -76,9 +76,17 @@ public static partial class FileInspector {
             // .jsonl <-> .ndjson
             if ((a.Equals("jsonl", StringComparison.OrdinalIgnoreCase) && b.Equals("ndjson", StringComparison.OrdinalIgnoreCase)) ||
                 (a.Equals("ndjson", StringComparison.OrdinalIgnoreCase) && b.Equals("jsonl", StringComparison.OrdinalIgnoreCase))) return true;
-            // .jpg <-> .jpeg
-            if ((a.Equals("jpg", StringComparison.OrdinalIgnoreCase) && b.Equals("jpeg", StringComparison.OrdinalIgnoreCase)) ||
-                (a.Equals("jpeg", StringComparison.OrdinalIgnoreCase) && b.Equals("jpg", StringComparison.OrdinalIgnoreCase))) return true;
+            // Only interchangeable suffixes belong here. Shared MIME types alone do not imply compatibility.
+            static string CanonicalSuffix(string suffix) => suffix.ToLowerInvariant() switch
+            {
+                "jpeg" or "jpe" or "jfif" => "jpg",
+                "tiff" => "tif",
+                "pfx" => "p12",
+                "pgp" => "gpg",
+                "gzip" => "gz",
+                var other => other
+            };
+            if (CanonicalSuffix(a) == CanonicalSuffix(b)) return true;
             // HDF5 commonly uses either .h5 or .hdf5.
             if ((a.Equals("h5", StringComparison.OrdinalIgnoreCase) && b.Equals("hdf5", StringComparison.OrdinalIgnoreCase)) ||
                 (a.Equals("hdf5", StringComparison.OrdinalIgnoreCase) && b.Equals("h5", StringComparison.OrdinalIgnoreCase))) return true;

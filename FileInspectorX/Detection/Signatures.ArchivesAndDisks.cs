@@ -39,7 +39,14 @@ internal static partial class Signatures {
         => TryMatchCab(src, src.Length, out result);
 
     internal static bool TryMatchCab(ReadOnlySpan<byte> src, long? completeLength, out ContentTypeDetectionResult? result) {
+        bool matched = TryReadCab(src, completeLength, out result, out bool updatePackage);
+        if (matched && updatePackage && result != null) result.GuessedExtension = "msu";
+        return matched;
+    }
+
+    private static bool TryReadCab(ReadOnlySpan<byte> src, long? completeLength, out ContentTypeDetectionResult? result, out bool updatePackage) {
         result = null;
+        updatePackage = false;
         if (src.Length < 36 || !src.Slice(0, 4).SequenceEqual("MSCF"u8)) return false;
         uint cabinetSize = ReadUInt32LittleEndian(src, 8);
         uint filesOffset = ReadUInt32LittleEndian(src, 16);
@@ -103,6 +110,7 @@ internal static partial class Signatures {
 
         if (filesOffset > int.MaxValue) return TryCreateSampledCab(completeLength, src.Length, out result);
         cursor = (int)filesOffset;
+        bool scanCatalog = false, updateCab = false, updateXml = false;
         var requiredFolderLengths = new ulong[folderCount];
         for (int file = 0; file < fileCount; file++) {
             if (cursor + 16L > cabinetSize) return false;
@@ -124,8 +132,20 @@ internal static partial class Signatures {
             if (cursor >= cabinetSize) return false;
             if (cursor >= src.Length) return TryCreateSampledCab(completeLength, src.Length, out result);
             if (cursor == nameStart) return false;
+            // Keep the cabinet as the primary type. Only infer the WUSA layout from a complete directory.
+            if (fileLength > 0 && cursor - nameStart <= 260) {
+                var name = src.Slice(nameStart, cursor - nameStart);
+                if (CabNameEquals(name, "wsusscan.cab"u8)) scanCatalog = true;
+                else if (name.Length > 4)
+                {
+                    var suffix = name.Slice(name.Length - 4);
+                    updateCab |= CabNameEquals(suffix, ".cab"u8);
+                    updateXml |= CabNameEquals(suffix, ".xml"u8);
+                }
+            }
             cursor++;
         }
+        updatePackage = scanCatalog && updateCab && updateXml;
 
         for (int folder = 0; folder < folderCount; folder++) {
             ushort dataBlockCount = dataBlockCounts[folder];
@@ -167,6 +187,18 @@ internal static partial class Signatures {
         bool trailingDataNotValidated = completeLength.HasValue && completeLength.Value > cabinetSize;
         result = CabResult(complete: true, payloadIntegrityNotValidated: payloadIntegrityNotValidated,
             trailingDataNotValidated: trailingDataNotValidated);
+        return true;
+    }
+
+    private static bool CabNameEquals(ReadOnlySpan<byte> name, ReadOnlySpan<byte> lowerCase)
+    {
+        if (name.Length != lowerCase.Length) return false;
+        for (int i = 0; i < name.Length; i++)
+        {
+            int value = name[i];
+            if (value is >= 'A' and <= 'Z') value += 'a' - 'A';
+            if (value != lowerCase[i]) return false;
+        }
         return true;
     }
 

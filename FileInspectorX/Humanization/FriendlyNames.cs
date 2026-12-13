@@ -125,6 +125,9 @@ public static class FriendlyNames
             case "rar":  return "RAR archive";
             case "tar":  return "TAR archive";
             case "gz":   return "GZIP compressed file";
+            case "txlic": return "TestimoX offline license";
+            case "gxlic": return "SyncSE offline license";
+            case "msu":  return "Windows Update standalone package";
             case "cab":  return "Windows cabinet archive";
             case "nupkg": return "NuGet package (NUPKG)";
             case "exe":  return "Windows executable (.exe)";
