@@ -76,7 +76,8 @@ public static partial class FileInspector {
 
             // An OLE file with an MSI extension still needs content or a readable installer database.
             if (input.HasPath && includeInstaller && (det.Extension == "msi" ||
-                det.Extension == "ole2" && string.Equals(Path.GetExtension(path), ".msi", StringComparison.OrdinalIgnoreCase)))
+                det.Extension == "ole2" && (string.Equals(Path.GetExtension(path), ".msi", StringComparison.OrdinalIgnoreCase) ||
+                    options.DeclaredExtension(path) == "msi")))
             {
                 TryPopulateMsiProperties(path, res);
                 if (res.Installer?.Kind == InstallerKind.Msi)

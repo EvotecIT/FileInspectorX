@@ -445,6 +445,8 @@ public class Settings {
     /// Default false for maximum stability.
     /// </summary>
     public static bool EnableMsiCustomActions { get; set; } = false;
+    /// <summary>Include up to five bounded MSI action identifiers. Command text is never included.</summary>
+    public static bool IncludeMsiActionSamples { get; set; } = false;
 
     /// <summary>
     /// When true, MSI SummaryInformation metadata is collected (author/comments/package code/timestamps).

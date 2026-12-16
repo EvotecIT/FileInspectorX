@@ -159,7 +159,9 @@ public static partial class FileInspector
         bool IsEmbeddedExecutableExtension(string? ext) => ext is "exe" or "dll" or "sys" or "ocx" or "cpl" or "scr" or "com" or "pif" or "msi" or "msp" or "msix" or "appx";
         bool IsEmbeddedScriptExtension(string? ext) => MapScriptLanguageFromExtension(ext) != null;
 
-        if (!a.AnalysisComplete) Add("Analysis.Incomplete", 0);
+        var incomplete = !a.AnalysisComplete ||
+            a.MsiInspection?.CustomActions is MsiStageStatus.Failed or MsiStageStatus.Unavailable;
+        if (incomplete) Add("Analysis.Incomplete", 0);
 
         // Containers and archives
         bool hasDisguisedExecutables = (a.Flags & ContentFlags.ContainerHasDisguisedExecutables) != 0;
@@ -577,7 +579,7 @@ public static partial class FileInspector
 
         // Guardrails and clamp
         if (score < 0) score = 0; if (score > 100) score = 100;
-        var decision = !a.AnalysisComplete
+        var decision = incomplete
             ? AssessmentDecision.Defer
             : score >= OperationSettings.AssessmentBlockThreshold
                 ? AssessmentDecision.Block

@@ -85,6 +85,7 @@ public sealed partial record InspectionSettings
             WinTrustCacheMaxEntries = Settings.WinTrustCacheMaxEntries,
             IncludeInstaller = Settings.IncludeInstaller,
             EnableMsiCustomActions = Settings.EnableMsiCustomActions,
+            IncludeMsiActionSamples = Settings.IncludeMsiActionSamples,
             EnableMsiSummaryInfo = Settings.EnableMsiSummaryInfo,
             BreadcrumbsEnabled = Settings.BreadcrumbsEnabled,
             BreadcrumbsPath = Settings.BreadcrumbsPath,

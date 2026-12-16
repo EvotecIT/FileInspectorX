@@ -65,6 +65,10 @@ public sealed partial record InspectionSettings
 
     /// <inheritdoc cref="Settings.EnableMsiCustomActions"/>
     public bool EnableMsiCustomActions { get; init; }
+    /// <summary>Include up to five bounded MSI action identifiers. Command text is never included.</summary>
+    public bool IncludeMsiActionSamples { get; init; }
+    /// <summary>Skip native Windows Installer calls while retaining managed installer inspection.</summary>
+    public bool SkipNativeMsi { get; init; }
 
     /// <inheritdoc cref="Settings.EnableMsiSummaryInfo"/>
     public bool EnableMsiSummaryInfo { get; init; }

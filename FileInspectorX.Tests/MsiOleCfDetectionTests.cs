@@ -7,10 +7,14 @@ namespace FileInspectorX.Tests;
 
 public class MsiOleCfDetectionTests
 {
-    [Fact]
-    public void Analyze_DoesNotTreatGenericCompoundFileAsMsiByName()
+    [Theory]
+    [InlineData(".msi", null, false)]
+    [InlineData(".msi", "stored.upload", true)]
+    [InlineData(".upload", "original.MSI", true)]
+    [InlineData(".upload", "original.doc", true)]
+    public void Analyze_DoesNotTreatGenericCompoundFileAsMsiByName(string extension, string? declared, bool inspect)
     {
-        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".msi");
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + extension);
         var bytes = new byte[1536];
         byte[] signature = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
         signature.CopyTo(bytes, 0);
@@ -31,12 +35,15 @@ public class MsiOleCfDetectionTests
             File.WriteAllBytes(path, bytes);
             var result = FileInspector.Analyze(path, new FileInspector.DetectionOptions
             {
-                IncludeInstaller = false,
+                IncludeInstaller = inspect,
+                DeclaredFileName = declared,
                 IncludeAuthenticode = false,
                 IncludePermissions = false
             });
             Assert.Equal("ole2", result.Detection?.Extension);
             Assert.Null(result.Installer);
+            bool candidate = inspect && (extension == ".msi" || declared == "original.MSI");
+            Assert.Equal(candidate, result.MsiInspection != null);
         }
         finally { File.Delete(path); }
     }
