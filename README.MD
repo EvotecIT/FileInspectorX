@@ -383,7 +383,11 @@ Custom action counts exclude previews by default. To collect up to five action i
 enable `IncludeMsiActionSamples` with `EnableMsiCustomActions`. Names longer than 72 characters or
 containing characters outside letters, digits, underscores and dots are redacted. The native reader
 does not request command, script or source columns. Hosts that previously displayed commands should
-label these samples as action identifiers.
+label these samples as action identifiers. If identifiers are unreadable, the reader retries
+counts alone. Assessment defers when a requested custom action inventory fails or is unavailable.
+
+For a staged OLE file, a declared MSI filename can trigger read-only native inspection of the
+actual file path. Set `SkipNativeMsi` in the host when delegating this work to a child process.
 
 Windows shell properties also require both `-EnableShellProperties` and the desired view.
 

@@ -241,7 +241,8 @@ public static partial class FileInspector
         string? HelpLink = QueryMsiProperty(hDb, "ARPHELPLINK");
         string? SupportUrl = QueryMsiProperty(hDb, "ARPSUPPORTURL");
         string? Contact = QueryMsiProperty(hDb, "ARPCONTACT");
-        if (Manufacturer != null || ProductName != null || ProductCode != null)
+        if (new[] { Manufacturer, ProductName, ProductCode, ProductVersion, UpgradeCode, AllUsers,
+            UrlInfoAbout, UrlUpdateInfo, HelpLink, SupportUrl, Contact }.Any(value => !string.IsNullOrWhiteSpace(value)))
         {
             var info = res.Installer ?? new InstallerInfo();
             info.Kind = InstallerKind.Msi;
@@ -346,8 +347,18 @@ public static partial class FileInspector
 
     private static MsiStageStatus TryPopulateMsiCustomActions(MsiNative.SafeMsiHandle hDb, FileAnalysis res)
     {
-        int exe=0, dll=0, script=0, other=0; var samples = new List<string>(6);
-        bool preview = OperationSettings.IncludeMsiActionSamples;
+        if (OperationSettings.IncludeMsiActionSamples)
+        {
+            var status = ReadStage(() => ReadActions(hDb, res, preview: true));
+            if (status != MsiStageStatus.Failed) return status;
+        }
+        // A missing or unreadable identifier column must not suppress readable counts.
+        return ReadActions(hDb, res, preview: false);
+    }
+
+    private static MsiStageStatus ReadActions(MsiNative.SafeMsiHandle hDb, FileAnalysis res, bool preview)
+    {
+        int exe=0, dll=0, script=0, other=0; var samples = new List<string>(5);
         string query = preview ? "SELECT `Type`,`Action` FROM `CustomAction`" : "SELECT `Type` FROM `CustomAction`";
         if (!MsiNative.TryOpenView(hDb, query, out var hView)) return MsiStageStatus.Failed;
         using (hView)

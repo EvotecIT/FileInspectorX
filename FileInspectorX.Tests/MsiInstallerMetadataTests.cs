@@ -143,12 +143,48 @@ public class MsiInstallerMetadataTests
             Assert.Equal("Metadata Author", result.Installer?.Author);
             Assert.Equal(actions, result.MsiInspection?.CustomActions);
             if (!brokenActions) Assert.Equal(1, result.Installer?.MsiCustomActions?.CountExe);
+            else Assert.Equal(AssessmentDecision.Defer, FileInspector.Assess(result).Decision);
             var after = InspectorMetrics.Msi.Snapshot();
             bool failed = brokenProperties || brokenActions;
             Assert.Equal(before.Attempts + 1, after.Attempts);
             Assert.Equal(before.Fail + (failed ? 1 : 0), after.Fail);
             Assert.Equal(before.Skipped + (failed ? 0 : 1), after.Skipped);
             Assert.Equal(before.Success, after.Success);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void VersionAndCountsSurviveMissingOptionalFields()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".msi");
+        try
+        {
+            Check(MsiOpenDatabaseW(path, new IntPtr(3), out var database));
+            try
+            {
+                Execute(database, "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) PRIMARY KEY `Property`)");
+                Execute(database, "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.2.3')");
+                Execute(database, "CREATE TABLE `CustomAction` (`Id` CHAR(72) NOT NULL, `Type` SHORT NOT NULL PRIMARY KEY `Id`)");
+                Execute(database, "INSERT INTO `CustomAction` (`Id`, `Type`) VALUES ('Example', 2)");
+                Check(MsiDatabaseCommit(database));
+            }
+            finally { MsiCloseHandle(database); }
+
+            var result = FileInspector.Inspect(path, new FileInspector.DetectionOptions
+            {
+                IncludeInstaller = true, IncludeAuthenticode = false, IncludePermissions = false,
+                Settings = InspectionSettings.CaptureDefaults() with
+                {
+                    EnableMsiCustomActions = true, IncludeMsiActionSamples = true
+                }
+            });
+            Assert.Equal(MsiStageStatus.Complete, result.MsiInspection?.Properties);
+            Assert.Equal("1.2.3", result.Installer?.Version);
+            Assert.Equal(MsiStageStatus.Complete, result.MsiInspection?.CustomActions);
+            Assert.Equal(1, result.Installer?.MsiCustomActions?.CountExe);
+            Assert.Empty(result.Installer!.MsiCustomActions!.Samples!);
         }
         finally { File.Delete(path); }
     }
