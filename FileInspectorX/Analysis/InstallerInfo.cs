@@ -66,7 +66,7 @@ public sealed class MsiCustomActionSummary
     public int CountScript { get; set; }
     /// <summary>Number of custom actions of other kinds.</summary>
     public int CountOther { get; set; }
-    /// <summary>First few action descriptors for diagnostics (e.g., type:source/target). Length is bounded.</summary>
+    /// <summary>Up to five action identifiers prefixed by category, when explicitly requested.</summary>
     public IReadOnlyList<string>? Samples { get; set; }
 }
 

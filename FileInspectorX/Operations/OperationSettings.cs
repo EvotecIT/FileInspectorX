@@ -68,6 +68,8 @@ internal static class OperationSettings
     internal static int WinTrustCacheMaxEntries => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.WinTrustCacheMaxEntries : Settings.WinTrustCacheMaxEntries;
     internal static bool IncludeInstaller => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.IncludeInstaller : Settings.IncludeInstaller;
     internal static bool EnableMsiCustomActions => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.EnableMsiCustomActions : Settings.EnableMsiCustomActions;
+    internal static bool IncludeMsiActionSamples => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.IncludeMsiActionSamples : Settings.IncludeMsiActionSamples;
+    internal static bool SkipNativeMsi => InspectionOperation.Current?.Settings?.SkipNativeMsi == true;
     internal static bool EnableMsiSummaryInfo => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.EnableMsiSummaryInfo : Settings.EnableMsiSummaryInfo;
     internal static bool BreadcrumbsEnabled => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.BreadcrumbsEnabled : Settings.BreadcrumbsEnabled;
     internal static string? BreadcrumbsPath => InspectionOperation.Current is { Settings: not null } operation ? operation.Settings!.BreadcrumbsPath : Settings.BreadcrumbsPath;

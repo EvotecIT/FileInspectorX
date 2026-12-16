@@ -161,6 +161,8 @@ public class FileAnalysis {
     /// When the file is or contains a recognizable installer/package, basic metadata is exposed here.
     /// </summary>
     public InstallerInfo? Installer { get; set; }
+    /// <summary>Results of native MSI enrichment when a package was considered for inspection.</summary>
+    public MsiInspectionResult? MsiInspection { get; set; }
 
     /// <summary>
     /// Optional computed assessment (score/decision/codes) when requested.

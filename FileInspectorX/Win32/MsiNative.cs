@@ -85,12 +85,12 @@ internal static class MsiNative
         int cch = 0;
         var sb = new System.Text.StringBuilder(1);
         int rc = MsiRecordGetStringW(hRec, field, sb, ref cch);
-        if (rc != ERROR_MORE_DATA && rc != ERROR_SUCCESS) return null;
+        if (rc != ERROR_MORE_DATA && rc != ERROR_SUCCESS) throw new InvalidDataException();
         if (cch <= 0) return null;
         cch = checked(cch + 1); // The probe length excludes the terminating null.
         sb.EnsureCapacity(cch);
         rc = MsiRecordGetStringW(hRec, field, sb, ref cch);
-        if (rc != ERROR_SUCCESS) return null;
+        if (rc != ERROR_SUCCESS) throw new InvalidDataException();
         return sb.ToString();
     }
 
@@ -99,12 +99,12 @@ internal static class MsiNative
         uint type; int ival; uint cch = 0;
         System.Runtime.InteropServices.ComTypes.FILETIME fileTime;
         int rc = MsiSummaryInfoGetPropertyW(hSum.Value, pid, out type, out ival, out fileTime, null, ref cch);
-        if (rc != ERROR_MORE_DATA && rc != ERROR_SUCCESS) return null;
+        if (rc != ERROR_MORE_DATA && rc != ERROR_SUCCESS) throw new InvalidDataException();
         if (cch == 0) return null;
         cch = checked(cch + 1);
         var sb = new System.Text.StringBuilder(checked((int)cch));
         rc = MsiSummaryInfoGetPropertyW(hSum.Value, pid, out type, out ival, out fileTime, sb, ref cch);
-        if (rc != ERROR_SUCCESS) return null;
+        if (rc != ERROR_SUCCESS) throw new InvalidDataException();
         return sb.ToString();
     }
 
@@ -113,7 +113,8 @@ internal static class MsiNative
         const uint FileTimeType = 64; // VT_FILETIME
         uint count = 0;
         int result = MsiSummaryInfoGetPropertyW(summary.Value, property, out uint type, out _, out var fileTime, null, ref count);
-        if (result != ERROR_SUCCESS || type != FileTimeType) return null;
+        if (result != ERROR_SUCCESS) throw new InvalidDataException();
+        if (type != FileTimeType) return null;
         long value = ((long)fileTime.dwHighDateTime << 32) | (uint)fileTime.dwLowDateTime;
         return value > 0 && value <= DateTime.MaxValue.ToFileTimeUtc() ? DateTime.FromFileTimeUtc(value) : null;
     }

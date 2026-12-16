@@ -372,6 +372,19 @@ separate opt-ins in the .NET settings: `EnableMsiSummaryInfo` and `EnableMsiCust
 are disabled by default; `-EnableInstaller` alone reads the product property table. A missing
 optional field does not by itself mean the product property read failed.
 
+For a file path, check `FileAnalysis.MsiInspection` for the property, summary and custom action
+outcomes. Absent means the section has no relevant data. Unavailable or failed means the reader
+could not complete the lookup. `InspectorMetrics.Msi.StageCounts(outcome)` reports per-stage
+totals alongside the existing aggregate counters. An absent optional section can accompany a
+successful property read. Hosts that isolate native work can set `InspectionSettings.SkipNativeMsi`
+on other calls to keep managed installer detection without invoking Windows Installer.
+
+Custom action counts exclude previews by default. To collect up to five action identifiers,
+enable `IncludeMsiActionSamples` with `EnableMsiCustomActions`. Names longer than 72 characters or
+containing characters outside letters, digits, underscores and dots are redacted. The native reader
+does not request command, script or source columns. Hosts that previously displayed commands should
+label these samples as action identifiers.
+
 Windows shell properties also require both `-EnableShellProperties` and the desired view.
 
 ### PowerShell quick help

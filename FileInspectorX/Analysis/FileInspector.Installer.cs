@@ -186,18 +186,14 @@ public static partial class FileInspector
 
     private static void TryPopulateMsiProperties(string path, FileAnalysis res)
     {
+        var result = res.MsiInspection = new MsiInspectionResult();
+        if (OperationSettings.SkipNativeMsi) return;
+        result.Properties = MsiStageStatus.Unavailable;
+        if (OperationSettings.EnableMsiSummaryInfo) result.Summary = MsiStageStatus.Unavailable;
+        if (OperationSettings.EnableMsiCustomActions) result.CustomActions = MsiStageStatus.Unavailable;
+
 #if NET8_0_OR_GREATER || NET472
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
-        // Only attempt when file likely is MSI: declared .msi or detection already flagged msi
-        try
-        {
-            var ext = System.IO.Path.GetExtension(path);
-            var byName = !string.IsNullOrEmpty(ext) && ext.Equals(".msi", StringComparison.OrdinalIgnoreCase);
-            // 'res' is a required parameter here; avoid null-conditional on it to preserve non-null flow
-            var byDetect = (res.Detection?.Extension?.Equals("msi", StringComparison.OrdinalIgnoreCase) ?? false);
-            if (!(byName || byDetect)) return;
-        } catch { return; }
-
         // msi.dll is process-global and not reliably re-entrant. A single bounded
         // lock provides the same serialization without retaining attacker paths.
         lock (_msiGlobalLock)
@@ -209,7 +205,11 @@ public static partial class FileInspector
             using (hDb)
             {
                 // Guard: ensure standard Property table exists
-                if (!HasTable(hDb, "Property")) { Breadcrumbs.Write("MSI_NO_PROPERTY_TABLE", path: path); InspectorMetrics.Msi.IncSkipped(); return; }
+                if (!HasTable(hDb, "Property"))
+                {
+                    result.Properties = MsiStageStatus.Absent;
+                    return;
+                }
                 string? Manufacturer = QueryMsiProperty(hDb, "Manufacturer");
                 string? ProductName = QueryMsiProperty(hDb, "ProductName");
                 string? ProductCode = QueryMsiProperty(hDb, "ProductCode");
@@ -247,20 +247,22 @@ public static partial class FileInspector
                     res.Installer = info;
                 }
 
-                // SummaryInformation can trigger unstable native behavior on some real-world MSI packages.
+                result.Properties = res.Installer?.Kind == InstallerKind.Msi ? MsiStageStatus.Complete : MsiStageStatus.Absent;
                 if (OperationSettings.EnableMsiSummaryInfo)
-                {
-                    TryPopulateMsiSummary(hDb, res);
-                }
-                // CustomActions summary (Windows-only) — opt-in via OperationSettings.EnableMsiCustomActions for stability
-                try { if (OperationSettings.EnableMsiCustomActions && HasTable(hDb, "CustomAction")) TryPopulateMsiCustomActions(hDb, res); } catch { }
-                InspectorMetrics.Msi.IncSuccess();
+                    result.Summary = ReadStage(() => TryPopulateMsiSummary(hDb, res));
+                if (OperationSettings.EnableMsiCustomActions)
+                    result.CustomActions = ReadStage(() => HasTable(hDb, "CustomAction")
+                        ? TryPopulateMsiCustomActions(hDb, res) : MsiStageStatus.Absent);
             }
             Breadcrumbs.Write("MSI_PROPS_END", path: path);
         } catch (Exception ex) {
+            result.Properties = MsiStageStatus.Failed;
             var last = MsiNative.GetLastErrorString();
             Breadcrumbs.Write("MSI_PROPS_ERROR", message: ex.GetType().Name+":"+ex.Message + (string.IsNullOrEmpty(last)?string.Empty:(";"+last)), path: path);
-            InspectorMetrics.Msi.IncFail();
+        }
+        finally
+        {
+            InspectorMetrics.Msi.Record(result);
         }
         }
 
@@ -268,37 +270,44 @@ public static partial class FileInspector
     }
 
 #if NET8_0_OR_GREATER || NET472
-    private static string? QueryMsiProperty(MsiNative.SafeMsiHandle hDb, string property)
+    private static MsiStageStatus ReadStage(Func<MsiStageStatus> stage)
     {
-        if (!MsiNative.TryOpenView(hDb, $"SELECT `Value` FROM `Property` WHERE `Property`='{property}'", out var hView)) { Breadcrumbs.Write("MSI_VIEW_OPEN_ERROR", message: property); return null; }
-        using (hView)
+        try { return stage(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return MsiStageStatus.Failed; }
+    }
+
+    private static string? QueryMsiProperty(MsiNative.SafeMsiHandle db, string property)
+        => QueryValue(db, $"SELECT `Value` FROM `Property` WHERE `Property`='{property}'");
+
+    private static bool HasTable(MsiNative.SafeMsiHandle db, string table)
+        => QueryValue(db, $"SELECT `Name` FROM `_Tables` WHERE `Name`='{table}'") != null;
+
+    private static string? QueryValue(MsiNative.SafeMsiHandle db, string query)
+    {
+        if (!MsiNative.TryOpenView(db, query, out var view)) throw new InvalidDataException();
+        using (view)
         {
-            if (MsiNative.MsiViewExecute(hView.Value, 0) != MsiNative.ERROR_SUCCESS) { Breadcrumbs.Write("MSI_VIEW_EXEC_ERROR", message: property); return null; }
-            if (MsiNative.MsiViewFetch(hView.Value, out var hRec) != MsiNative.ERROR_SUCCESS || hRec == 0) { Breadcrumbs.Write("MSI_VIEW_FETCH_ERROR", message: property); return null; }
-            try { return MsiNative.GetRecordString(hRec, 1); }
-            finally { _ = MsiNative.CloseHandle(hRec); }
+            if (MsiNative.MsiViewExecute(view.Value, 0) != MsiNative.ERROR_SUCCESS) throw new InvalidDataException();
+            if (!Fetch(view, out var row)) return null;
+            try { return MsiNative.GetRecordString(row, 1); }
+            finally { MsiNative.CloseHandle(row); }
         }
     }
 
-    private static bool HasTable(MsiNative.SafeMsiHandle hDb, string tableName)
+    private static bool Fetch(MsiNative.SafeMsiHandle view, out uint row)
     {
-        try
-        {
-            if (!MsiNative.TryOpenView(hDb, $"SELECT `Name` FROM `_Tables` WHERE `Name`='{tableName}'", out var hView)) return false;
-            using (hView)
-            {
-                if (MsiNative.MsiViewExecute(hView.Value, 0) != MsiNative.ERROR_SUCCESS) return false;
-                return MsiNative.MsiViewFetch(hView.Value, out var hRec) == MsiNative.ERROR_SUCCESS && hRec != 0 && MsiNative.CloseHandle(hRec);
-            }
-        }
-        catch { return false; }
+        const int NoMoreItems = 259;
+        int code = MsiNative.MsiViewFetch(view.Value, out row);
+        if (code == NoMoreItems) return false;
+        if (code != MsiNative.ERROR_SUCCESS || row == 0) throw new InvalidDataException();
+        return true;
     }
 
-    private static void TryPopulateMsiSummary(MsiNative.SafeMsiHandle hDb, FileAnalysis res)
+    private static MsiStageStatus TryPopulateMsiSummary(MsiNative.SafeMsiHandle hDb, FileAnalysis res)
     {
         const uint PID_AUTHOR = 4; const uint PID_COMMENTS = 6; const uint PID_REVNUMBER = 9;
         const uint PID_CREATE_DTM = 12; const uint PID_LASTSAVE_DTM = 13;
-        if (!MsiNative.TryGetSummaryInfo(hDb, out var hSum)) return;
+        if (!MsiNative.TryGetSummaryInfo(hDb, out var hSum)) return MsiStageStatus.Unavailable;
         using (hSum)
         {
             string? author = MsiNative.GetSummaryString(hSum, PID_AUTHOR);
@@ -306,6 +315,8 @@ public static partial class FileInspector
             string? rev = MsiNative.GetSummaryString(hSum, PID_REVNUMBER);
             DateTime? created = MsiNative.GetSummaryFileTime(hSum, PID_CREATE_DTM);
             DateTime? lastSaved = MsiNative.GetSummaryFileTime(hSum, PID_LASTSAVE_DTM);
+            if (string.IsNullOrEmpty(author) && string.IsNullOrEmpty(comments) && string.IsNullOrWhiteSpace(rev) &&
+                !created.HasValue && !lastSaved.HasValue) return MsiStageStatus.Absent;
             if (!string.IsNullOrEmpty(author) || !string.IsNullOrEmpty(comments))
             {
                 var info = res.Installer ?? new InstallerInfo();
@@ -330,25 +341,23 @@ public static partial class FileInspector
                 res.Installer = info;
             }
         }
+        return MsiStageStatus.Complete;
     }
 
-    // Summary property retrieval moved to MsiNative.GetSummaryString
-
-    private static void TryPopulateMsiCustomActions(MsiNative.SafeMsiHandle hDb, FileAnalysis res)
+    private static MsiStageStatus TryPopulateMsiCustomActions(MsiNative.SafeMsiHandle hDb, FileAnalysis res)
     {
         int exe=0, dll=0, script=0, other=0; var samples = new List<string>(6);
-        if (!MsiNative.TryOpenView(hDb, "SELECT `Type`,`Source`,`Target` FROM `CustomAction`", out var hView)) return;
+        bool preview = OperationSettings.IncludeMsiActionSamples;
+        string query = preview ? "SELECT `Type`,`Action` FROM `CustomAction`" : "SELECT `Type` FROM `CustomAction`";
+        if (!MsiNative.TryOpenView(hDb, query, out var hView)) return MsiStageStatus.Failed;
         using (hView)
         {
-            if (MsiNative.MsiViewExecute(hView.Value, 0) != MsiNative.ERROR_SUCCESS) return;
-            while (MsiNative.MsiViewFetch(hView.Value, out var hRec) == MsiNative.ERROR_SUCCESS && hRec != 0)
+            if (MsiNative.MsiViewExecute(hView.Value, 0) != MsiNative.ERROR_SUCCESS) return MsiStageStatus.Failed;
+            while (Fetch(hView, out var hRec))
             {
                 try
                 {
-                    string? sType = MsiNative.GetRecordString(hRec, 1);
-                    int type = 0; _ = int.TryParse(sType, out type);
-                    string src = MsiNative.GetRecordString(hRec, 2) ?? string.Empty;
-                    string tgt = MsiNative.GetRecordString(hRec, 3) ?? string.Empty;
+                    if (!int.TryParse(MsiNative.GetRecordString(hRec, 1), out var type)) return MsiStageStatus.Failed;
                     int kind = type & 0x0007;
                     switch (kind)
                     {
@@ -357,7 +366,12 @@ public static partial class FileInspector
                         case 5: case 6: script++; break;
                         default: other++; break;
                     }
-                    if (samples.Count < 5) samples.Add($"{kind}:{src}/{tgt}");
+                    if (preview && samples.Count < 5)
+                    {
+                        string id = MsiNative.GetRecordString(hRec, 2) ?? "";
+                        samples.Add(id.Length is > 0 and <= 72 && id.All(c => char.IsLetterOrDigit(c) || c is '_' or '.')
+                            ? $"{kind}:{id}" : $"{kind}:[redacted]");
+                    }
                 }
                 finally { _ = MsiNative.CloseHandle(hRec); }
             }
@@ -367,7 +381,9 @@ public static partial class FileInspector
                 info.Kind = InstallerKind.Msi;
                 info.MsiCustomActions = new MsiCustomActionSummary { CountExe = exe, CountDll = dll, CountScript = script, CountOther = other, Samples = samples };
                 res.Installer = info;
+                return MsiStageStatus.Complete;
             }
+            return MsiStageStatus.Absent;
         }
     }
 #endif

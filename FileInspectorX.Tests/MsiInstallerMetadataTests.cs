@@ -3,6 +3,7 @@ using Xunit;
 
 namespace FileInspectorX.Tests;
 
+[Collection(nameof(DetectionSettingsCollection))]
 public class MsiInstallerMetadataTests
 {
     private static readonly DateTime CreatedUtc = new(2022, 6, 8, 12, 15, 30, DateTimeKind.Utc);
@@ -55,6 +56,21 @@ public class MsiInstallerMetadataTests
             Assert.Equal(1, analysis.Installer.MsiCustomActions?.CountDll);
             Assert.Equal(original, File.ReadAllBytes(path));
             Assert.Null(analysis.Authenticode);
+            Assert.Equal(MsiStageStatus.Complete, analysis.MsiInspection?.Properties);
+            Assert.Equal(MsiStageStatus.Complete, analysis.MsiInspection?.Summary);
+            Assert.Equal(MsiStageStatus.Complete, analysis.MsiInspection?.CustomActions);
+            Assert.Empty(analysis.Installer.MsiCustomActions!.Samples!);
+
+            options.Settings = options.Settings with { IncludeMsiActionSamples = true };
+            var preview = FileInspector.Inspect(path, options);
+            Assert.Equal(new[] { "1:ExampleDll", "2:ExampleExe" },
+                preview.Installer!.MsiCustomActions!.Samples!.OrderBy(s => s).ToArray());
+
+            options.Settings = options.Settings with { SkipNativeMsi = true };
+            var before = InspectorMetrics.Msi.Snapshot();
+            var skipped = FileInspector.Inspect(path, options);
+            Assert.Equal(MsiStageStatus.Disabled, skipped.MsiInspection?.Properties);
+            Assert.Equal(before, InspectorMetrics.Msi.Snapshot());
 
             options.IncludeInstaller = false;
             Assert.Null(FileInspector.Inspect(path, options).Installer);
@@ -69,8 +85,39 @@ public class MsiInstallerMetadataTests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public void MissingOptionalSectionsHaveIndependentOutcomes()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".msi");
+        try
+        {
+            CreatePackage(path, "Intel;1033", null, basicOnly: true);
+            var before = InspectorMetrics.Msi.Snapshot();
+            var absent = InspectorMetrics.Msi.StageCounts(MsiStageStatus.Absent);
+            var result = FileInspector.Inspect(path, new FileInspector.DetectionOptions
+            {
+                IncludeInstaller = true, IncludeAuthenticode = false, IncludePermissions = false,
+                Settings = InspectionSettings.CaptureDefaults() with
+                {
+                    EnableMsiSummaryInfo = true, EnableMsiCustomActions = true
+                }
+            });
+            Assert.Equal(MsiStageStatus.Complete, result.MsiInspection?.Properties);
+            Assert.Equal(MsiStageStatus.Absent, result.MsiInspection?.Summary);
+            Assert.Equal(MsiStageStatus.Absent, result.MsiInspection?.CustomActions);
+            var after = InspectorMetrics.Msi.Snapshot();
+            var counts = InspectorMetrics.Msi.StageCounts(MsiStageStatus.Absent);
+            Assert.Equal(before.Attempts + 1, after.Attempts);
+            Assert.Equal(before.Success + 1, after.Success);
+            Assert.Equal(absent.CustomActions + 1, counts.CustomActions);
+            Assert.Equal(absent.Summary + 1, counts.Summary);
+        }
+        finally { File.Delete(path); }
+    }
+
     // Create an actual Windows Installer database; nothing is installed or registered.
-    private static void CreatePackage(string path, string template, string? allUsers)
+    private static void CreatePackage(string path, string template, string? allUsers, bool basicOnly = false)
     {
         Check(MsiOpenDatabaseW(path, new IntPtr(3), out var database)); // MSIDBOPEN_CREATE
         try
@@ -88,6 +135,12 @@ public class MsiInstallerMetadataTests
             if (allUsers != null) values["ALLUSERS"] = allUsers;
             foreach (var pair in values)
                 Execute(database, $"INSERT INTO `Property` (`Property`, `Value`) VALUES ('{pair.Key}', '{pair.Value}')");
+
+            if (basicOnly)
+            {
+                Check(MsiDatabaseCommit(database));
+                return;
+            }
 
             Execute(database, "CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)");
             Execute(database, "INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('ExampleExe', 2, 'Example', 'Argument')");
