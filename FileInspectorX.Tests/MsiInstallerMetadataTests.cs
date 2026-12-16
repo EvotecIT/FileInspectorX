@@ -116,35 +116,82 @@ public class MsiInstallerMetadataTests
         finally { File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData(true, false, MsiStageStatus.Failed, MsiStageStatus.Complete)]
+    [InlineData(false, false, MsiStageStatus.Absent, MsiStageStatus.Complete)]
+    [InlineData(false, true, MsiStageStatus.Absent, MsiStageStatus.Failed)]
+    public void OptionalStagesRunIndependentlyAndFailuresTakePrecedence(bool brokenProperties, bool brokenActions,
+        MsiStageStatus properties, MsiStageStatus actions)
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".msi");
+        try
+        {
+            CreatePackage(path, "Intel;1033", null, omitProperties: true,
+                brokenProperties: brokenProperties, brokenActions: brokenActions);
+            var before = InspectorMetrics.Msi.Snapshot();
+            var result = FileInspector.Inspect(path, new FileInspector.DetectionOptions
+            {
+                IncludeInstaller = true, IncludeAuthenticode = false, IncludePermissions = false,
+                Settings = InspectionSettings.CaptureDefaults() with
+                {
+                    EnableMsiSummaryInfo = true, EnableMsiCustomActions = true
+                }
+            });
+            Assert.Equal(properties, result.MsiInspection?.Properties);
+            Assert.Equal(MsiStageStatus.Complete, result.MsiInspection?.Summary);
+            Assert.Equal("Metadata Author", result.Installer?.Author);
+            Assert.Equal(actions, result.MsiInspection?.CustomActions);
+            if (!brokenActions) Assert.Equal(1, result.Installer?.MsiCustomActions?.CountExe);
+            var after = InspectorMetrics.Msi.Snapshot();
+            bool failed = brokenProperties || brokenActions;
+            Assert.Equal(before.Attempts + 1, after.Attempts);
+            Assert.Equal(before.Fail + (failed ? 1 : 0), after.Fail);
+            Assert.Equal(before.Skipped + (failed ? 0 : 1), after.Skipped);
+            Assert.Equal(before.Success, after.Success);
+        }
+        finally { File.Delete(path); }
+    }
+
     // Create an actual Windows Installer database; nothing is installed or registered.
-    private static void CreatePackage(string path, string template, string? allUsers, bool basicOnly = false)
+    private static void CreatePackage(string path, string template, string? allUsers, bool basicOnly = false,
+        bool omitProperties = false, bool brokenProperties = false, bool brokenActions = false)
     {
         Check(MsiOpenDatabaseW(path, new IntPtr(3), out var database)); // MSIDBOPEN_CREATE
         try
         {
-            Execute(database, "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) LOCALIZABLE PRIMARY KEY `Property`)");
-            var values = new Dictionary<string, string>
+            if (brokenProperties)
+                Execute(database, "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Invalid` CHAR(0) PRIMARY KEY `Property`)");
+            else if (!omitProperties)
             {
-                ["ProductName"] = "Metadata Test " + template,
-                ["Manufacturer"] = "Contoso Caf\u00e9",
-                ["ProductVersion"] = "7.6.4",
-                ["ProductCode"] = "{2D024F6B-4041-460E-BB13-92B340D69A17}",
-                ["UpgradeCode"] = "{9265C29A-DF40-449E-A01C-B792D6BBC8CC}",
-                ["ARPHELPLINK"] = "https://example.com/support"
-            };
-            if (allUsers != null) values["ALLUSERS"] = allUsers;
-            foreach (var pair in values)
-                Execute(database, $"INSERT INTO `Property` (`Property`, `Value`) VALUES ('{pair.Key}', '{pair.Value}')");
-
+                Execute(database, "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) LOCALIZABLE PRIMARY KEY `Property`)");
+                var values = new Dictionary<string, string>
+                {
+                    ["ProductName"] = "Metadata Test " + template,
+                    ["Manufacturer"] = "Contoso Caf\u00e9",
+                    ["ProductVersion"] = "7.6.4",
+                    ["ProductCode"] = "{2D024F6B-4041-460E-BB13-92B340D69A17}",
+                    ["UpgradeCode"] = "{9265C29A-DF40-449E-A01C-B792D6BBC8CC}",
+                    ["ARPHELPLINK"] = "https://example.com/support"
+                };
+                if (allUsers != null) values["ALLUSERS"] = allUsers;
+                foreach (var pair in values)
+                    Execute(database, $"INSERT INTO `Property` (`Property`, `Value`) VALUES ('{pair.Key}', '{pair.Value}')");
+            }
             if (basicOnly)
             {
                 Check(MsiDatabaseCommit(database));
                 return;
             }
 
-            Execute(database, "CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)");
-            Execute(database, "INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('ExampleExe', 2, 'Example', 'Argument')");
-            Execute(database, "INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('ExampleDll', 1, 'Example', 'EntryPoint')");
+            if (brokenActions)
+                Execute(database, "CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Invalid` SHORT NOT NULL PRIMARY KEY `Action`)");
+            else
+            {
+                Execute(database, "CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)");
+                Execute(database, "INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('ExampleExe', 2, 'Example', 'Argument')");
+                Execute(database, "INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('ExampleDll', 1, 'Example', 'EntryPoint')");
+            }
             Check(MsiGetSummaryInformationW(database, null, 5, out var summary));
             try
             {

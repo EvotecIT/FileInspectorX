@@ -30,11 +30,11 @@ public static class InspectorMetrics
             Interlocked.Increment(ref Properties[(int)result.Properties]);
             Interlocked.Increment(ref Summary[(int)result.Summary]);
             Interlocked.Increment(ref Actions[(int)result.CustomActions]);
-            if (result.Properties == MsiStageStatus.Absent) IncSkipped();
-            else if (result.Properties != MsiStageStatus.Complete ||
+            if (result.Properties is MsiStageStatus.Unavailable or MsiStageStatus.Failed ||
                 result.Summary is MsiStageStatus.Unavailable or MsiStageStatus.Failed ||
                 result.CustomActions is MsiStageStatus.Unavailable or MsiStageStatus.Failed)
                 IncFail();
+            else if (result.Properties == MsiStageStatus.Absent) IncSkipped();
             else IncSuccess();
         }
 

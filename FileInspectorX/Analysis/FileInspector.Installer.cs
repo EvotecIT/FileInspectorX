@@ -204,50 +204,7 @@ public static partial class FileInspector
             if (!MsiNative.TryOpenDatabase(path, out var hDb)) return;
             using (hDb)
             {
-                // Guard: ensure standard Property table exists
-                if (!HasTable(hDb, "Property"))
-                {
-                    result.Properties = MsiStageStatus.Absent;
-                    return;
-                }
-                string? Manufacturer = QueryMsiProperty(hDb, "Manufacturer");
-                string? ProductName = QueryMsiProperty(hDb, "ProductName");
-                string? ProductCode = QueryMsiProperty(hDb, "ProductCode");
-                string? ProductVersion = QueryMsiProperty(hDb, "ProductVersion");
-                string? UpgradeCode = QueryMsiProperty(hDb, "UpgradeCode");
-                string? AllUsers = QueryMsiProperty(hDb, "ALLUSERS");
-                string? UrlInfoAbout = QueryMsiProperty(hDb, "ARPURLINFOABOUT");
-                string? UrlUpdateInfo = QueryMsiProperty(hDb, "ARPURLUPDATEINFO");
-                string? HelpLink = QueryMsiProperty(hDb, "ARPHELPLINK");
-                string? SupportUrl = QueryMsiProperty(hDb, "ARPSUPPORTURL");
-                string? Contact = QueryMsiProperty(hDb, "ARPCONTACT");
-                if (Manufacturer != null || ProductName != null || ProductCode != null)
-                {
-                    var info = res.Installer ?? new InstallerInfo();
-                    info.Kind = InstallerKind.Msi;
-                    info.Manufacturer = Manufacturer;
-                    info.Name = ProductName;
-                    info.ProductCode = ProductCode;
-                    if (!string.IsNullOrWhiteSpace(ProductVersion)) info.Version = ProductVersion;
-                    if (!string.IsNullOrWhiteSpace(UpgradeCode)) info.UpgradeCode = UpgradeCode;
-                    // ALLUSERS=2 lets Windows Installer select the context at install time.
-                    info.Scope = AllUsers switch
-                    {
-                        "1" => "PerMachine",
-                        "2" => "ContextDependent",
-                        null or "" => "PerUser",
-                        _ => null
-                    };
-                    // URLs/contacts
-                    if (!string.IsNullOrWhiteSpace(UrlInfoAbout)) info.UrlInfoAbout = UrlInfoAbout;
-                    if (!string.IsNullOrWhiteSpace(UrlUpdateInfo)) info.UrlUpdateInfo = UrlUpdateInfo;
-                    if (!string.IsNullOrWhiteSpace(HelpLink)) info.HelpLink = HelpLink;
-                    if (!string.IsNullOrWhiteSpace(SupportUrl)) info.SupportUrl = SupportUrl;
-                    if (!string.IsNullOrWhiteSpace(Contact)) info.Contact = Contact;
-                    res.Installer = info;
-                }
-
-                result.Properties = res.Installer?.Kind == InstallerKind.Msi ? MsiStageStatus.Complete : MsiStageStatus.Absent;
+                result.Properties = ReadStage(() => ReadProperties(hDb, res));
                 if (OperationSettings.EnableMsiSummaryInfo)
                     result.Summary = ReadStage(() => TryPopulateMsiSummary(hDb, res));
                 if (OperationSettings.EnableMsiCustomActions)
@@ -270,6 +227,49 @@ public static partial class FileInspector
     }
 
 #if NET8_0_OR_GREATER || NET472
+    private static MsiStageStatus ReadProperties(MsiNative.SafeMsiHandle hDb, FileAnalysis res)
+    {
+        if (!HasTable(hDb, "Property")) return MsiStageStatus.Absent;
+        string? Manufacturer = QueryMsiProperty(hDb, "Manufacturer");
+        string? ProductName = QueryMsiProperty(hDb, "ProductName");
+        string? ProductCode = QueryMsiProperty(hDb, "ProductCode");
+        string? ProductVersion = QueryMsiProperty(hDb, "ProductVersion");
+        string? UpgradeCode = QueryMsiProperty(hDb, "UpgradeCode");
+        string? AllUsers = QueryMsiProperty(hDb, "ALLUSERS");
+        string? UrlInfoAbout = QueryMsiProperty(hDb, "ARPURLINFOABOUT");
+        string? UrlUpdateInfo = QueryMsiProperty(hDb, "ARPURLUPDATEINFO");
+        string? HelpLink = QueryMsiProperty(hDb, "ARPHELPLINK");
+        string? SupportUrl = QueryMsiProperty(hDb, "ARPSUPPORTURL");
+        string? Contact = QueryMsiProperty(hDb, "ARPCONTACT");
+        if (Manufacturer != null || ProductName != null || ProductCode != null)
+        {
+            var info = res.Installer ?? new InstallerInfo();
+            info.Kind = InstallerKind.Msi;
+            info.Manufacturer = Manufacturer;
+            info.Name = ProductName;
+            info.ProductCode = ProductCode;
+            if (!string.IsNullOrWhiteSpace(ProductVersion)) info.Version = ProductVersion;
+            if (!string.IsNullOrWhiteSpace(UpgradeCode)) info.UpgradeCode = UpgradeCode;
+            // ALLUSERS=2 lets Windows Installer select the context at install time.
+            info.Scope = AllUsers switch
+            {
+                "1" => "PerMachine",
+                "2" => "ContextDependent",
+                null or "" => "PerUser",
+                _ => null
+            };
+            // URLs/contacts
+            if (!string.IsNullOrWhiteSpace(UrlInfoAbout)) info.UrlInfoAbout = UrlInfoAbout;
+            if (!string.IsNullOrWhiteSpace(UrlUpdateInfo)) info.UrlUpdateInfo = UrlUpdateInfo;
+            if (!string.IsNullOrWhiteSpace(HelpLink)) info.HelpLink = HelpLink;
+            if (!string.IsNullOrWhiteSpace(SupportUrl)) info.SupportUrl = SupportUrl;
+            if (!string.IsNullOrWhiteSpace(Contact)) info.Contact = Contact;
+            res.Installer = info;
+            return MsiStageStatus.Complete;
+        }
+        return MsiStageStatus.Absent;
+    }
+
     private static MsiStageStatus ReadStage(Func<MsiStageStatus> stage)
     {
         try { return stage(); }
