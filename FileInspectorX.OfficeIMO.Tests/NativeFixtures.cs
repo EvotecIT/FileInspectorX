@@ -1,3 +1,4 @@
+using OfficeIMO;
 using OfficeIMO.Excel;
 using OfficeIMO.OpenDocument;
 using OfficeIMO.PowerPoint;
@@ -21,21 +22,21 @@ internal static partial class NativeFixtures
     internal static byte[] WordHeading(string heading)
     {
         using WordDocument document = WordDocument.Create();
-        document.AddParagraph(heading).SetStyle(WordParagraphStyles.Heading1);
+        document.AddHeading(heading, 1);
         return document.ToBytes();
     }
     internal static byte[] Excel()
     {
         using ExcelDocument document = ExcelDocument.Create();
         var sheet = document.AddSheet("Evidence");
-        sheet.Cell(1, 1).SetValue("Header"); sheet.Cell(2, 1).SetValue(Text); sheet.Cell(3, 1).SetFormula("1+1");
+        sheet.Cell(1, 1).Value("Header"); sheet.Cell(2, 1).Value(Text); sheet.Cell(3, 1).Formula("1+1");
         return document.ToBytes();
     }
     internal static byte[] ExcelStrings(int count)
     {
         using ExcelDocument document = ExcelDocument.Create();
         var sheet = document.AddSheet("Evidence");
-        for (int index = 1; index <= count; index++) sheet.Cell(index, 1).SetValue("Unique string " + index);
+        for (int index = 1; index <= count; index++) sheet.Cell(index, 1).Value("Unique string " + index);
         return document.ToBytes();
     }
     internal static byte[] PowerPoint()
@@ -49,14 +50,14 @@ internal static partial class NativeFixtures
         OdtDocument document = OdtDocument.Create();
         document.Properties.Title = "Authored source title";
         var paragraph = document.AddParagraph(Text);
-        if (image) paragraph.AddImage(Pixel, "pixel.png", OdfLength.Centimeters(1), OdfLength.Centimeters(1));
+        if (image) paragraph.AddImage(Pixel, OfficeLength.Centimeters(1), OfficeLength.Centimeters(1), new OdtImageOptions { FileName = "pixel.png" });
         return document.ToBytes();
     }
     internal static byte[] Rtf(bool image = false)
     {
         RtfDocument document = RtfDocument.Create();
         var paragraph = document.AddParagraph(Text);
-        if (image) paragraph.AddImage(RtfImageFormat.Png, Pixel);
+        if (image) paragraph.AddImage(Pixel);
         return document.ToBytes();
     }
 }

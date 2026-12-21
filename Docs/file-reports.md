@@ -127,7 +127,9 @@ allocations or process memory.
 
 Output budgets must be positive. Zero nesting limits disable nested analysis;
 zero native allowances refuse mandatory native work. Existing archive-directory, compression-ratio and XML
-depth/DTD safeguards also apply. These limits govern report content extraction;
+depth/DTD safeguards also apply. A native compression-ratio refusal includes the configured
+limit and the measured ratio when the remaining native-read allowance can recover it.
+These limits govern report content extraction;
 the existing `Analysis` section retains its own detection and analyzer settings.
 Oversized input throws `InspectionInputSizeLimitException`; cancellation propagates. Bounded
 omissions appear in content or region issues and make coverage partial.

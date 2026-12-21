@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Threading;
+using OfficeIMO;
 using OfficeIMO.Pdf;
 using OfficeIMO.Reader;
 using OfficeIMO.Excel;
@@ -45,7 +46,7 @@ internal sealed partial class Projection
         {
             "word" => typeof(WordDocument), "excel" => typeof(ExcelDocument), "powerpoint" => typeof(PowerPointDocument),
             "opendocument" => typeof(OdfDocument), "rtf" => typeof(RtfDocument), "pdf" => typeof(PdfDocument),
-            "archive" => typeof(global::OfficeIMO.Archives.ArchiveInspector), _ => typeof(global::OfficeIMO.Drawing.OfficeImageMetadata)
+            "archive" => typeof(global::OfficeIMO.Archives.ArchiveReader), _ => typeof(global::OfficeIMO.Drawing.OfficeImageMetadata)
         });
         settings["formatReaderVersion"] = family switch
         {
@@ -53,7 +54,7 @@ internal sealed partial class Projection
             "excel" => Version(typeof(global::OfficeIMO.Reader.Excel.ExcelDocumentReaderExtensions)),
             "powerpoint" => Version(typeof(global::OfficeIMO.Reader.PowerPoint.PowerPointDocumentReaderExtensions)),
             "opendocument" => Version(typeof(global::OfficeIMO.Reader.OpenDocument.OdfDocumentReaderExtensions)),
-            "rtf" => Version(typeof(global::OfficeIMO.Reader.Rtf.RtfReadResultReaderExtensions)),
+            "rtf" => Version(typeof(global::OfficeIMO.Reader.Rtf.RtfDocumentReaderExtensions)),
             "pdf" => Version(typeof(global::OfficeIMO.Reader.Pdf.PdfDocumentReaderExtensions)), _ => "none"
         };
         string? id = Exact("officeimo.reader"), version = Exact(Version(typeof(OfficeDocumentReadResult))), profile = Exact("fileinspector/finite-text-metadata/v1/" + family);
@@ -155,7 +156,7 @@ internal sealed partial class Projection
             LogicalOrder = source.LogicalOrder is >= int.MinValue and <= int.MaxValue ? (int?)source.LogicalOrder : null,
             BlockIndex = source.BlockIndex, SourceBlockIndex = source.SourceBlockIndex, StartLine = source.StartLine,
             EndLine = source.EndLine, NormalizedStartLine = source.NormalizedStartLine, NormalizedEndLine = source.NormalizedEndLine,
-            Page = source.Page, Slide = source.Slide, TableIndex = source.TableIndex
+            Page = source.PageNumber, Slide = source.Slide, TableIndex = source.TableIndex
         };
     }
     internal void Map(OfficeDocumentReadResult native, CancellationToken token)
@@ -206,8 +207,8 @@ internal sealed partial class Projection
             if (diagnostic.Attributes.TryGetValue("disposition", out string? disposition))
                 recovery = disposition is "Recovered" or "Repaired" ? ReportRecoveryKind.Repaired : disposition == "Skipped" ? ReportRecoveryKind.Skipped : ReportRecoveryKind.None;
             Diagnostic(diagnostic.Code, diagnostic.Message,
-                diagnostic.Severity == OfficeDocumentDiagnosticSeverity.Error ? ReportDiagnosticSeverity.Error :
-                diagnostic.Severity == OfficeDocumentDiagnosticSeverity.Information ? ReportDiagnosticSeverity.Info : ReportDiagnosticSeverity.Warning,
+                diagnostic.Severity == OfficeDiagnosticSeverity.Error ? ReportDiagnosticSeverity.Error :
+                diagnostic.Severity == OfficeDiagnosticSeverity.Information ? ReportDiagnosticSeverity.Info : ReportDiagnosticSeverity.Warning,
                 diagnostic.Location, diagnostic.Category.ToString(), diagnostic.IsRecoverable == true, recovery, diagnostic.Attributes);
         }
     }

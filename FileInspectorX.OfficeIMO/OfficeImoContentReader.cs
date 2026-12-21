@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Threading;
 using System.Xml;
@@ -55,21 +56,31 @@ public sealed partial class OfficeImoContentReader : IInspectionContentReader
                     result.SnapshotReadBytes = measured.BytesRead;
                     return result.Complete();
                 }
+                catch (OfficeLimitExceededException ex) when (ex.Code == "Security.CompressionRatio")
+                {
+                    throw TranslatePackageRatio(measured, result, ex);
+                }
                 finally { result.SnapshotReadBytes = measured.BytesRead; }
             });
         }
-        catch (ReaderAdmissionLimitException ex) { throw Translate(InspectionContentLimitDomain.Admission, "officeimo:reader-admission", ex.LimitName, ex.Maximum, ex.Actual, ex); }
-        catch (ReaderResourceLimitException ex) { throw Translate(InspectionContentLimitDomain.Resource, "officeimo:reader-resource", ex.LimitName, ex.Maximum, null, ex); }
-        catch (OfficeInspectionResourceLimitException ex) { throw Translate(InspectionContentLimitDomain.Resource, "officeimo:" + ex.Owner + "-resource", ex.LimitName, ex.Maximum, null, ex); }
-        catch (OfficePackageSecurityException ex) { throw Translate(InspectionContentLimitDomain.Admission, "officeimo:package-admission", ex.Rule.ToString(), ex.Limit, ex.ObservedValue, ex); }
-        catch (PdfReadLimitException ex) { throw Translate(InspectionContentLimitDomain.Resource, "officeimo:pdf-resource", ex.Kind.ToString(), ex.Limit, ex.Actual, ex); }
-        catch (RtfReadLimitException ex) { throw Translate(InspectionContentLimitDomain.Resource, ex.Code, ex.LimitSource, ex.Limit, ex.Actual, ex); }
+        catch (OfficeLimitExceededException ex) when (ex.Owner == OfficeLimitOwners.ReaderAdmission)
+        { throw Translate(InspectionContentLimitDomain.Admission, "officeimo:reader-admission", ex.LimitName, ex.Limit, ex.Actual, ex); }
+        catch (OfficeLimitExceededException ex) when (ex.Code?.StartsWith("Security.", StringComparison.Ordinal) == true)
+        { throw Translate(InspectionContentLimitDomain.Admission, "officeimo:package-admission", ex.Code!.Substring("Security.".Length), ex.Limit, ex.Actual, ex); }
+        catch (OfficeLimitExceededException ex) when (ex.Owner == OfficeLimitOwners.RtfRead && ex.Code is not null)
+        { throw Translate(InspectionContentLimitDomain.Resource, ex.Code, ex.LimitName, ex.Limit, ex.Actual, ex); }
+        catch (OfficeLimitExceededException ex)
+        { throw Translate(InspectionContentLimitDomain.Resource, "officeimo:" + ex.Owner + "-resource", ex.LimitName, ex.Limit, ex.Actual, ex); }
+        catch (OfficePackageSecurityException ex)
+        { throw Translate(InspectionContentLimitDomain.Admission, "officeimo:package-admission", ex.Rule.ToString(), null, null, ex); }
         catch (PdfPermissionDeniedException) { return result.Failure(InspectionContentReadDisposition.Refused, "officeimo:pdf-permission-refused", "The authenticated PDF policy forbids content extraction."); }
+        catch (OfficePasswordException ex) { return result.Failure(InspectionContentReadDisposition.Refused, "officeimo:source-profile-refused", ex.Message); }
         catch (NotSupportedException ex) { return result.Failure(InspectionContentReadDisposition.Refused, "officeimo:source-profile-refused", ex.Message); }
-        catch (PdfParseException ex) { return result.Failure(InspectionContentReadDisposition.Malformed, "officeimo:pdf-" + ex.Code, ex.Message,
-            new Dictionary<string, string> { ["nativeCode"] = ex.Code, ["objectNumber"] = ex.ObjectNumber?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty }); }
+        catch (OfficeInvalidFileException ex) when (ex.Owner == OfficeLimitOwners.Pdf)
+        { return result.Failure(InspectionContentReadDisposition.Malformed, "officeimo:pdf-" + (ex.Code ?? "malformed-input"), ex.Message,
+            new Dictionary<string, string> { ["nativeCode"] = ex.Code ?? string.Empty, ["objectNumber"] = PdfObjectNumber(ex.Item) }); }
+        catch (OfficeInvalidFileException ex) { return result.Failure(InspectionContentReadDisposition.Malformed, "officeimo:malformed-input", ex.Message); }
         catch (InvalidDataException ex) { return result.Failure(InspectionContentReadDisposition.Malformed, "officeimo:malformed-input", ex.Message); }
-        catch (DocumentFormat.OpenXml.Packaging.OpenXmlPackageException ex) { return result.Failure(InspectionContentReadDisposition.Malformed, "officeimo:malformed-package", ex.Message); }
         catch (XmlException ex) { return result.Failure(InspectionContentReadDisposition.Malformed, "officeimo:malformed-xml", ex.Message,
             new Dictionary<string, string> { ["xmlLineNumber"] = ex.LineNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["xmlLinePosition"] = ex.LinePosition.ToString(System.Globalization.CultureInfo.InvariantCulture) }); }
@@ -94,6 +105,32 @@ public sealed partial class OfficeImoContentReader : IInspectionContentReader
             _ => string.Empty
         }
     };
+
+    private InspectionContentLimitException TranslatePackageRatio(NativeReadStream source, Projection output, OfficeLimitExceededException exception)
+    {
+        // OfficeIMO 4 rounds package limit measurements in its exception. Recover the exact finding
+        // through its public inspector, using only the remaining allowance on the same input stream.
+        string? part = exception.Detail;
+        if (part != null && !part.StartsWith("/", StringComparison.Ordinal)) part = "/" + part;
+        double? actual = null;
+        try
+        {
+            actual = OfficePackageSecurityInspector.Inspect(source, Package(output)).Findings.FirstOrDefault(finding =>
+                finding.Rule == OfficePackageSecurityRule.CompressionRatio && finding.PartName == part)?.ObservedValue;
+        }
+        catch (InspectionContentLimitException)
+        {
+            // The input is already refused. Exhausting the remaining read allowance cannot admit it.
+        }
+        return Translate(InspectionContentLimitDomain.Admission, "officeimo:package-admission",
+            OfficePackageSecurityRule.CompressionRatio.ToString(), _options.MaxCompressionRatio, actual, exception);
+    }
+
+    private static string PdfObjectNumber(string? item) =>
+        item != null && item.StartsWith("object ", StringComparison.Ordinal) &&
+        int.TryParse(item.Substring("object ".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int number)
+            ? number.ToString(CultureInfo.InvariantCulture)
+            : string.Empty;
 
     private static InspectionContentLimitException Translate(InspectionContentLimitDomain domain, string code,
         string name, double? maximum, double? actual, Exception ex) => new(domain, code, name, maximum, actual, ex);
