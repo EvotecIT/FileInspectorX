@@ -68,29 +68,23 @@ jobs:
         shell: pwsh
         run: ./Build/Test-LocalServiceDeadlines.ps1 -ApplicationPath ./FileInspectorX.Web/bin/Release/net10.0/FileInspectorX.Web.dll -ScratchDirectory ./TestResults/service-deadlines
 
-      - name: Smoke test PowerShell 7 Magika default
-        shell: pwsh
-        run: ./Build/Test-PowerShellMagika.ps1 -ModulePath ./FileInspectorX.PowerShell/bin/Release/net10.0/FileInspectorX.PowerShell.dll
-
-      - name: Smoke test generated PowerShell help
-        shell: pwsh
-        run: ./Build/Test-PowerShellHelp.ps1 -ModulePath ./FileInspectorX.PowerShell/bin/Release/net10.0/FileInspectorX.PowerShell.dll
-
       - name: Install shared module builder
         shell: pwsh
         run: Install-Module PSPublishModule -MinimumVersion '3.0.168' -Scope CurrentUser -Force
 
       - name: Build unsigned packaged PowerShell module
         shell: pwsh
-        run: ./Module/Build/Build-Module.ps1 -ConfigurationGateMode Build -SignModule:$false
+        run: ./Module/Build/Build-Module.ps1 -ConfigurationGateMode Build -SignModule:$false -SkipInstall:$true
 
-      - name: Smoke test packaged PowerShell report profiles
+      # The manifest isolates module dependencies from the copies loaded by PowerShell 7.
+      - name: Smoke test packaged PowerShell 7 report profiles, Magika and help
         shell: pwsh
         run: |
           $modules = @(Get-ChildItem ./Artefacts/Unpacked/Modules/FileInspectorX -Filter FileInspectorX.psd1 -File -Recurse)
           if ($modules.Count -ne 1) { throw 'Expected one module from the native build.' }
           ./Build/Test-PowerShellReports.ps1 -ModulePath $modules[0].FullName
           ./Build/Test-PowerShellMagika.ps1 -ModulePath $modules[0].FullName
+          ./Build/Test-PowerShellHelp.ps1 -ModulePath $modules[0].FullName
 
       - name: Smoke test Windows PowerShell 5.1 Magika default
         if: runner.os == 'Windows'
@@ -120,26 +114,20 @@ jobs:
           & "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -File $scriptPath -ModulePath $modulePath -ExpectedDefault DeterministicOnly -ExpectBundledProvider
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build PowerShell without Magika provider
-        run: dotnet build FileInspectorX.PowerShell/FileInspectorX.PowerShell.csproj -c Release -f net10.0 -p:IncludeMagika=false -o ./TestResults/powershell-no-magika
-
-      - name: Smoke test provider-free deterministic default
-        shell: pwsh
-        run: ./Build/Test-PowerShellMagika.ps1 -ModulePath ./TestResults/powershell-no-magika/FileInspectorX.PowerShell.dll -ExpectedDefault DeterministicOnly
-
       - name: Build packaged PowerShell with core readers only
         shell: pwsh
         env:
           IncludeOfficeIMO: 'false'
           IncludeMagika: 'false'
-        run: ./Module/Build/Build-Module.ps1 -ConfigurationGateMode Build -SignModule:$false
+        run: ./Module/Build/Build-Module.ps1 -ConfigurationGateMode Build -SignModule:$false -SkipInstall:$true
 
-      - name: Smoke test packaged core-only report profiles
+      - name: Smoke test packaged core-only reports and deterministic default
         shell: pwsh
         run: |
           $modules = @(Get-ChildItem ./Artefacts/Unpacked/Modules/FileInspectorX -Filter FileInspectorX.psd1 -File -Recurse)
           if ($modules.Count -ne 1) { throw 'Expected one core-only module from the native build.' }
           ./Build/Test-PowerShellReports.ps1 -ModulePath $modules[0].FullName -BuiltinOnly
+          ./Build/Test-PowerShellMagika.ps1 -ModulePath $modules[0].FullName -ExpectedDefault DeterministicOnly
 
       - name: Test (net10.0)
         if: runner.os != 'Linux'
