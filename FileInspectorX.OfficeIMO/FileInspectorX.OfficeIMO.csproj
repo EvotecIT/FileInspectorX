@@ -16,14 +16,14 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\FileInspectorX\FileInspectorX.csproj" />
-    <PackageReference Include="OfficeIMO.Core" Version="3.6.2" />
-    <PackageReference Include="OfficeIMO.Archives" Version="3.6.2" />
-    <PackageReference Include="OfficeIMO.Reader.Word" Version="3.6.2" />
-    <PackageReference Include="OfficeIMO.Reader.Excel" Version="3.6.2" />
-    <PackageReference Include="OfficeIMO.Reader.PowerPoint" Version="3.6.2" />
-    <PackageReference Include="OfficeIMO.Reader.Pdf" Version="3.6.2" />
-    <PackageReference Include="OfficeIMO.Reader.OpenDocument" Version="3.6.2" />
-    <PackageReference Include="OfficeIMO.Reader.Rtf" Version="3.6.2" />
+    <PackageReference Include="OfficeIMO.Core" Version="4.0.0" />
+    <PackageReference Include="OfficeIMO.Archives" Version="4.0.0" />
+    <PackageReference Include="OfficeIMO.Reader.Word" Version="4.0.0" />
+    <PackageReference Include="OfficeIMO.Reader.Excel" Version="4.0.0" />
+    <PackageReference Include="OfficeIMO.Reader.PowerPoint" Version="4.0.0" />
+    <PackageReference Include="OfficeIMO.Reader.Pdf" Version="4.0.0" />
+    <PackageReference Include="OfficeIMO.Reader.OpenDocument" Version="4.0.0" />
+    <PackageReference Include="OfficeIMO.Reader.Rtf" Version="4.0.0" />
     <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 </Project>

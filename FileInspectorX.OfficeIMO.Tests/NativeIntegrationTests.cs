@@ -1,7 +1,8 @@
 using System.Text;
 using System.Threading;
 using OfficeIMO.Drawing;
-using OfficeIMO.Rtf;
+using OfficeIMO;
+using OfficeIMO.Pdf;
 using Xunit;
 
 namespace FileInspectorX.OfficeIMO.Tests;
@@ -129,9 +130,11 @@ public sealed class NativeIntegrationTests
         var options = Options(new OfficeImoContentReader(new OfficeImoContentReaderOptions { MaxNativeExpandedBytes = 512 }));
         var exception = Assert.Throws<InspectionContentLimitException>(() => Read(bytes, "sample.rtf", options));
         Assert.Equal(InspectionContentLimitDomain.Resource, exception.Domain);
-        var native = Assert.IsType<RtfReadLimitException>(exception.InnerException);
-        Assert.Equal(native.LimitSource, exception.LimitName); Assert.Equal((double)native.Limit, exception.Maximum);
-        Assert.Equal((double)native.Actual, exception.Actual);
+        var native = Assert.IsType<OfficeLimitExceededException>(exception.InnerException);
+        Assert.Equal(OfficeLimitOwners.RtfRead, native.Owner);
+        Assert.Equal("RtfTextCharacterLimitExceeded", exception.Code);
+        Assert.Equal(native.LimitName, exception.LimitName); Assert.Equal((double?)native.Limit, exception.Maximum);
+        Assert.Equal((double?)native.Actual, exception.Actual);
     }
 
     [Fact]
@@ -149,6 +152,21 @@ public sealed class NativeIntegrationTests
         InspectionReport report = Read(Encoding.ASCII.GetBytes("%PDF-1.7\nBT (Do not use lexical fallback) Tj ET"), "source.pdf");
         Assert.Empty(report.Content.Text); Assert.Equal(InspectionStageStatus.Failed, report.Content.Status);
         Assert.Contains(report.Content.Diagnostics, diagnostic => diagnostic.Code.StartsWith("officeimo:pdf-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PasswordProtectedPdfRetainsAClaimedRefusalWithoutLexicalFallback()
+    {
+        var encryption = new PdfStandardEncryptionOptions("test-reader")
+        {
+            OwnerPassword = "test-owner", Algorithm = PdfStandardEncryptionAlgorithm.Aes128
+        };
+        byte[] fixture = PdfDocument.Load(NativeFixtures.Pdf()).Security.Encrypt(encryption).Pdf;
+        var observed = new ObservedReader();
+        InspectionReport report = Read(fixture, "locked.pdf", Options(observed));
+        Assert.Equal(InspectionContentReadDisposition.Refused, observed.Root!.Disposition);
+        Assert.Empty(report.Content.Text);
+        Assert.Contains(report.Content.Diagnostics, diagnostic => diagnostic.Code == "officeimo:source-profile-refused");
     }
 
     [Fact]
@@ -170,14 +188,37 @@ public sealed class NativeIntegrationTests
         Assert.All(report.Content.Entries, entry => Assert.Null(entry.Report));
     }
 
-    [Fact]
-    public void FractionalPackageAdmissionRetainsExactNativeMeasurementsAndInnerException()
+    [Theory]
+    [InlineData("docx")]
+    [InlineData("odt")]
+    public void FractionalPackageAdmissionRetainsExactNativeMeasurementsAndInnerException(string extension)
     {
         var options = Options(new OfficeImoContentReader(new OfficeImoContentReaderOptions { MaxCompressionRatio = 1.25 }));
-        InspectionContentLimitException exception = Assert.Throws<InspectionContentLimitException>(() => Read(NativeFixtures.Word(), "source.docx", options));
-        var native = Assert.IsType<global::OfficeIMO.OfficePackageSecurityException>(exception.InnerException);
+        byte[] fixture = extension == "docx" ? NativeFixtures.Word() : NativeFixtures.Odf();
+        InspectionContentLimitException exception = Assert.Throws<InspectionContentLimitException>(() => Read(fixture, "source." + extension, options));
+        var native = Assert.IsType<OfficeLimitExceededException>(exception.InnerException);
         Assert.Equal(InspectionContentLimitDomain.Admission, exception.Domain);
-        Assert.Equal(1.25, exception.Maximum); Assert.Equal(native.ObservedValue, exception.Actual); Assert.Equal(native.Rule.ToString(), exception.LimitName);
+        Assert.Equal("Security.CompressionRatio", native.Code);
+        Assert.Equal(1.25, exception.Maximum);
+        string part = "/" + native.Detail!.TrimStart('/');
+        var finding = OfficePackageSecurityInspector.Inspect(fixture, new OfficePackageSecurityOptions { MaxCompressionRatio = 1.25 })
+            .Findings.Single(item => item.Rule == OfficePackageSecurityRule.CompressionRatio && item.PartName == part);
+        Assert.NotNull(finding.ObservedValue);
+        Assert.Equal(finding.ObservedValue, exception.Actual);
+        Assert.Equal(OfficePackageSecurityRule.CompressionRatio.ToString(), exception.LimitName);
+    }
+
+    [Fact]
+    public void FractionalPackageAdmissionRemainsTerminalWhenTheMeasurementCannotBeReadAgain()
+    {
+        byte[] fixture = NativeFixtures.Odf();
+        var options = Options(new OfficeImoContentReader(new OfficeImoContentReaderOptions { MaxCompressionRatio = 1.25 }));
+        options.MaxNativeReadBytes = fixture.Length;
+        var exception = Assert.Throws<InspectionContentLimitException>(() => Read(fixture, "source.odt", options));
+        Assert.Equal(InspectionContentLimitDomain.Admission, exception.Domain);
+        Assert.Equal("CompressionRatio", exception.LimitName);
+        Assert.Equal(1.25, exception.Maximum);
+        Assert.Null(exception.Actual);
     }
 
     [Fact]
@@ -224,7 +265,7 @@ public sealed class NativeIntegrationTests
         var options = Options(observed); options.MaxIdentifierCharacters = 64;
         InspectionReport report = Read(NativeFixtures.WordHeading(heading), "heading.docx", options);
         Assert.Contains(heading, report.Content.Text);
-        ReportDocumentUnit nativeUnit = Assert.Single(observed.Root!.Content.DocumentUnits, unit => unit.Kind == "paragraph");
+        ReportDocumentUnit nativeUnit = Assert.Single(observed.Root!.Content.DocumentUnits, unit => unit.Kind == "heading");
         Assert.Null(nativeUnit.Location!.HeadingPath);
         Assert.Equal(InspectionStageStatus.Partial, report.Content.Status);
         Assert.Contains(observed.Root.Content.Omissions, omission => omission.Code == "officeimo:response-limit");
@@ -246,7 +287,8 @@ public sealed class NativeIntegrationTests
         var reader = new OfficeImoContentReader(new OfficeImoContentReaderOptions { MaxSourceRecords = 32 });
         InspectionContentLimitException exception = Assert.Throws<InspectionContentLimitException>(() =>
             Read(NativeFixtures.ExcelStrings(64), "source.xlsx", Options(reader)));
-        var native = Assert.IsType<global::OfficeIMO.Reader.ReaderResourceLimitException>(exception.InnerException);
+        var native = Assert.IsType<OfficeLimitExceededException>(exception.InnerException);
+        Assert.Equal(InspectionContentLimitDomain.Resource, exception.Domain);
         Assert.Equal("excel.MaxSharedStringItems", native.LimitName);
         Assert.Equal(native.LimitName, exception.LimitName); Assert.Equal(32d, exception.Maximum);
     }

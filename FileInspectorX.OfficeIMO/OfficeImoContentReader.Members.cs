@@ -47,7 +47,7 @@ public sealed partial class OfficeImoContentReader
         output.ChargeUnknownExpansion();
         long nativeReadRemainder = output.Budgets.NativeReadBytes - source.Length;
         if (nativeReadRemainder <= 0) throw Limit("NativeReadBytes", output.Budgets.NativeReadBytes, source.Length + 1);
-        using ArchiveInspection archive = ArchiveInspector.Open(source, new ArchiveInspectionOptions
+        using ArchiveReader archive = ArchiveReader.Open(source, new ArchiveReaderOptions
         {
             MaxInputBytes = Input(output), MaxEntryCount = NativeCount(output), MaxCabinetCount = NativeCount(output),
             MaxEntryBytes = Expanded(output), MaxExpandedBytes = Math.Min(Expanded(output), nativeReadRemainder),
@@ -55,10 +55,11 @@ public sealed partial class OfficeImoContentReader
             MaxMetadataBytes = Expanded(output), MaxTableRows = NativeCount(output), MaxStringPoolEntries = NativeCount(output),
             MaxDirectoryRecords = NativeCount(output), MaxPathDepth = 32, MaxPathLength = 1024
         }, token);
+        if (archive.Format != ArchiveFormat.Cab && archive.Format != ArchiveFormat.Msi) throw new NotSupportedException();
         output.SnapshotReadBytes = source.BytesRead;
         var ordinals = new List<int>();
         long selected = 0;
-        foreach (ArchiveInspectionEntry entry in archive.Entries)
+        foreach (ArchiveEntry entry in archive.Entries)
         {
             token.ThrowIfCancellationRequested();
             string id = "archives:" + archive.Format + ":entry:" + entry.Ordinal.ToString(CultureInfo.InvariantCulture);
@@ -92,7 +93,7 @@ public sealed partial class OfficeImoContentReader
                 ["length"] = storage.Length.ToString(CultureInfo.InvariantCulture), ["selection"] = "inventory-only"
             });
         if (ordinals.Count == 0) return;
-        using ArchiveReadBatch batch = archive.ReadMembers(ordinals, output.SelectedCapacity, token);
+        using ArchiveReadBatch batch = archive.ReadMembers(ordinals, output.SelectedCapacity, ArchiveMemberStorage.Memory, token);
         output.PayloadReadBytes = archive.ReadBytes;
         output.DecompressionWorkBytes = batch.DecompressionWorkBytes;
         foreach (ArchiveReadMember member in batch.Members)
@@ -112,14 +113,14 @@ public sealed partial class OfficeImoContentReader
             token.ThrowIfCancellationRequested();
             string id = "pdf:" + attachment.Source + ":filespec:" + attachment.FileSpecObjectNumber.ToString(CultureInfo.InvariantCulture) +
                 ":stream:" + attachment.EmbeddedFileObjectNumber.ToString(CultureInfo.InvariantCulture) + ":occurrence:" + ordinal.ToString(CultureInfo.InvariantCulture);
-            bool admitted = output.Inventory(ordinal, id, attachment.UnicodeFileName ?? attachment.FileName, attachment.DeclaredSizeBytes);
+            bool admitted = output.Inventory(ordinal, id, attachment.UnicodeFileName ?? attachment.FileName, attachment.DeclaredLength);
             output.Fact("pdf.attachment", attachment.Name, attributes: new Dictionary<string, string>
             {
                 ["memberId"] = id, ["source"] = attachment.Source, ["fileSpecObject"] = attachment.FileSpecObjectNumber.ToString(CultureInfo.InvariantCulture),
                 ["embeddedFileObject"] = attachment.EmbeddedFileObjectNumber.ToString(CultureInfo.InvariantCulture),
-                ["encodedBytes"] = attachment.EncodedSizeBytes.ToString(CultureInfo.InvariantCulture),
-                ["declaredDecodedBytes"] = attachment.DeclaredSizeBytes?.ToString(CultureInfo.InvariantCulture) ?? "unknown",
-                ["decodedBytes"] = "unknown-before-selected-read", ["filter"] = attachment.Filter, ["mimeType"] = attachment.MimeType ?? string.Empty
+                ["encodedBytes"] = attachment.Length.ToString(CultureInfo.InvariantCulture),
+                ["declaredDecodedBytes"] = attachment.DeclaredLength?.ToString(CultureInfo.InvariantCulture) ?? "unknown",
+                ["decodedBytes"] = "unknown-before-selected-read", ["filter"] = attachment.Filter, ["mimeType"] = attachment.ContentType ?? string.Empty
             });
             // /Params/Size is an authored claim, never a decoding admission ceiling.
             if (_options.ReadEmbeddedMembers && admitted && output.CanSelect(null))

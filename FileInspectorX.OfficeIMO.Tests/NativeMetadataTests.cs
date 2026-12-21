@@ -91,7 +91,7 @@ public sealed class NativeMetadataTests
         var slide = presentation.AddSlide();
         var hidden = slide.AddTextBox(NativeFixtures.Text, global::OfficeIMO.OfficeLength.Emus(100000), global::OfficeIMO.OfficeLength.Emus(100000), global::OfficeIMO.OfficeLength.Emus(6000000), global::OfficeIMO.OfficeLength.Emus(500000)); hidden.Hidden = true;
         var author = new PowerPointCommentAuthor("Synthetic Reviewer");
-        var parent = presentation.AddModernComment(slide, author, "Parent review", created: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var parent = slide.AddComment("Parent review", author, created: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         var reply = parent.AddReply(author, "Reply review", created: new DateTime(2026, 1, 1, 0, 1, 0, DateTimeKind.Utc));
         return (presentation.ToBytes(), parent.Id, reply.Id, hidden.Id!.Value.ToString(CultureInfo.InvariantCulture));
     }
