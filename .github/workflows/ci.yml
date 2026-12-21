@@ -114,6 +114,22 @@ jobs:
           & "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -File $scriptPath -ModulePath $modulePath -ExpectedDefault DeterministicOnly -ExpectBundledProvider
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build packaged PowerShell without Magika
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          IncludeMagika: 'false'
+        run: ./Module/Build/Build-Module.ps1 -ConfigurationGateMode Build -SignModule:$false -SkipInstall:$true
+
+      - name: Smoke test packaged OfficeIMO reports without Magika
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $modules = @(Get-ChildItem ./Artefacts/Unpacked/Modules/FileInspectorX -Filter FileInspectorX.psd1 -File -Recurse)
+          if ($modules.Count -ne 1) { throw 'Expected one module without Magika.' }
+          ./Build/Test-PowerShellReports.ps1 -ModulePath $modules[0].FullName
+          ./Build/Test-PowerShellMagika.ps1 -ModulePath $modules[0].FullName -ExpectedDefault DeterministicOnly
+
       - name: Build packaged PowerShell with core readers only
         shell: pwsh
         env:
