@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Threading;
+using OfficeIMO;
 using OfficeIMO.Drawing;
 
 namespace FileInspectorX.OfficeIMO;
@@ -24,13 +25,13 @@ public sealed partial class OfficeImoContentReader
         int profileBytes = IntLimit(Math.Min(16L * 1024 * 1024, Expanded(output)));
         var metadata = OfficeImageMetadata.Inspect(bytes, new OfficeImageMetadataInspectionOptions
         {
-            MaximumInputBytes = (int)maximum, MaximumProfileBytes = profileBytes,
-            MaximumExifFields = Math.Min(65535, NativeCount(output)), MaximumExifValueBytes = Math.Min(65536, profileBytes),
-            MaximumRetainedExifBytes = IntLimit(Math.Min(64L * 1024 * 1024, Expanded(output))),
-            MaximumXmpProperties = Math.Min(65535, NativeCount(output)), MaximumXmlNodes = Math.Min(65535, NativeCount(output)),
-            MaximumValueCharacters = IntLimit(Math.Min(1024 * 1024, Expanded(output) / 2)),
-            MaximumRetainedXmpCharacters = IntLimit(Math.Min(4 * 1024 * 1024, Expanded(output) / 2)),
-            MaximumIccTags = Math.Min(65535, NativeCount(output))
+            MaxInputBytes = (int)maximum, MaxProfileBytes = profileBytes,
+            MaxExifFields = Math.Min(65535, NativeCount(output)), MaxExifValueBytes = Math.Min(65536, profileBytes),
+            MaxRetainedExifBytes = IntLimit(Math.Min(64L * 1024 * 1024, Expanded(output))),
+            MaxXmpProperties = Math.Min(65535, NativeCount(output)), MaxXmlNodes = Math.Min(65535, NativeCount(output)),
+            MaxValueCharacters = IntLimit(Math.Min(1024 * 1024, Expanded(output) / 2)),
+            MaxRetainedXmpCharacters = IntLimit(Math.Min(4 * 1024 * 1024, Expanded(output) / 2)),
+            MaxIccTags = Math.Min(65535, NativeCount(output))
         }, token);
         output.Fact("image.format", info.Format.ToString(), ReportFactOrigin.Derived);
         // Dimensions are authored header declarations. No pixel decode establishes actual raster content here.

@@ -42,10 +42,11 @@ public sealed partial class OfficeImoContentReader
     private PdfLoadOptions PdfLoad(Projection output) => new()
     {
         ParsingMode = PdfParsingMode.Lenient, PermissionPolicy = PdfPermissionPolicy.Enforce,
+        MaxInputBytes = Input(output),
         PreferToUnicode = true, UseWinAnsiFallback = true, AdjustKerningFromTJ = true, IncludeArtifactText = false,
         Limits = new PdfReadLimits
         {
-            MaxInputBytes = Input(output), MaxRawStreamBytes = IntLimit(Input(output)),
+            MaxRawStreamBytes = IntLimit(Input(output)),
             MaxDecodedStreamBytes = IntLimit(Expanded(output)), MaxTotalDecodedStreamBytes = Expanded(output),
             MaxPageContentBytes = IntLimit(Expanded(output)), MaxRetainedContentBytes = Expanded(output),
             MaxActualTextCharacters = IntLimit(Expanded(output) / 2), MaxDecodedTextCharacters = IntLimit(Expanded(output) / 2),
