@@ -873,7 +873,14 @@ Console.WriteLine($"privKeys={s?.PrivateKeyCount} jwt={s?.JwtLikeCount} keyPat={
 
 - Library: `dotnet build FileInspectorX/FileInspectorX.csproj`
 - Tests: `dotnet test`
-- PowerShell module: `dotnet build FileInspectorX.PowerShell` (then Import-Module the built DLL)
+
+For local PowerShell testing, build and import the packaged manifest. The manifest loads the module's dependencies in an isolated context on PowerShell 7.
+
+```powershell
+Install-Module PSPublishModule -MinimumVersion 3.0.168 -Scope CurrentUser
+./Module/Build/Build-Module.ps1 -ConfigurationGateMode Build -SignModule:$false -SkipInstall:$true
+Import-Module ./Artefacts/Unpacked/Modules/FileInspectorX/FileInspectorX.psd1 -Force
+```
 
 ## Notes
 
