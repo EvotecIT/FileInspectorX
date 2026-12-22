@@ -8,29 +8,8 @@ $application = (Resolve-Path -LiteralPath $ApplicationPath).Path
 $scratch = [IO.Path]::GetFullPath($ScratchDirectory)
 if (Test-Path -LiteralPath $scratch) { throw 'Use a new scratch directory for catalog recovery validation.' }
 [IO.Directory]::CreateDirectory($scratch) | Out-Null
-# Resolve the shipped catalog's dependencies separately from PowerShell's own assemblies.
-Add-Type -TypeDefinition @"
-using System.Reflection;
-using System.Runtime.Loader;
-
-public sealed class FileInspectorXCatalogLoadContext : AssemblyLoadContext
-{
-    private readonly AssemblyDependencyResolver resolver;
-
-    public FileInspectorXCatalogLoadContext(string applicationPath)
-    {
-        resolver = new AssemblyDependencyResolver(applicationPath);
-    }
-
-    protected override Assembly Load(AssemblyName assemblyName)
-    {
-        string path = resolver.ResolveAssemblyToPath(assemblyName);
-        return path == null ? null : LoadFromAssemblyPath(path);
-    }
-}
-"@
-$loadContext = [FileInspectorXCatalogLoadContext]::new($application)
-$assembly = $loadContext.LoadFromAssemblyPath($application)
+. (Join-Path $PSScriptRoot 'Import-TestApplicationAssembly.ps1')
+$assembly = Import-TestApplicationAssembly $application
 $catalogType = $assembly.GetType('FileInspectorX.Web.Catalog', $true)
 $binding = [Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::Public -bor [Reflection.BindingFlags]::NonPublic
 $constructor = $catalogType.GetConstructor($binding, $null, [type[]]@([string]), $null)
