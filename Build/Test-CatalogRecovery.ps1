@@ -8,9 +8,8 @@ $application = (Resolve-Path -LiteralPath $ApplicationPath).Path
 $scratch = [IO.Path]::GetFullPath($ScratchDirectory)
 if (Test-Path -LiteralPath $scratch) { throw 'Use a new scratch directory for catalog recovery validation.' }
 [IO.Directory]::CreateDirectory($scratch) | Out-Null
-# Exercise the shipped catalog directly, without adding public hooks or a test-only project dependency.
-$null = [Reflection.Assembly]::LoadFrom((Join-Path ([IO.Path]::GetDirectoryName($application)) 'FileInspectorX.dll'))
-$assembly = [Reflection.Assembly]::LoadFrom($application)
+. (Join-Path $PSScriptRoot 'Import-TestApplicationAssembly.ps1')
+$assembly = Import-TestApplicationAssembly $application
 $catalogType = $assembly.GetType('FileInspectorX.Web.Catalog', $true)
 $binding = [Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::Public -bor [Reflection.BindingFlags]::NonPublic
 $constructor = $catalogType.GetConstructor($binding, $null, [type[]]@([string]), $null)

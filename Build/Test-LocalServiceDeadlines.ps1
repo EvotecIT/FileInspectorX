@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory)][string] $ScratchDirectory
 )
 $ErrorActionPreference = 'Stop'
+$assemblyLoader = Join-Path $PSScriptRoot 'Import-TestApplicationAssembly.ps1'
+. $assemblyLoader
 $application = (Resolve-Path -LiteralPath $ApplicationPath).Path
 $scratch = [IO.Path]::GetFullPath($ScratchDirectory)
 if (Test-Path -LiteralPath $scratch) { throw 'Use a new scratch directory for deadline validation.' }
@@ -207,8 +209,7 @@ public sealed class CancelAtEofStream : MemoryStream {
     }
 }
 '@
-    $null = [Reflection.Assembly]::LoadFrom((Join-Path ([IO.Path]::GetDirectoryName($application)) 'FileInspectorX.dll'))
-    $assembly = [Reflection.Assembly]::LoadFrom($application)
+    $assembly = Import-TestApplicationAssembly $application
     $binding = [Reflection.BindingFlags]::Public -bor [Reflection.BindingFlags]::NonPublic -bor [Reflection.BindingFlags]::Instance
     $catalogType = $assembly.GetType('FileInspectorX.Web.Catalog', $true)
     $constructor = $catalogType.GetConstructor($binding, $null, [type[]]@([string]), $null)
@@ -235,10 +236,10 @@ public sealed class CancelAtEofStream : MemoryStream {
     $receipt.activeCheck = 'shutdown-pending-body'
     $shutdownHost = Join-Path $scratch 'shutdown-host.ps1'
     [IO.File]::WriteAllText($shutdownHost, @'
-param([string] $Application, [int] $Port, [string] $CatalogRoot)
+param([string] $Application, [int] $Port, [string] $CatalogRoot, [string] $AssemblyLoader)
+. $AssemblyLoader
 $ErrorActionPreference = 'Stop'
-$null = [Reflection.Assembly]::LoadFrom((Join-Path ([IO.Path]::GetDirectoryName($Application)) 'FileInspectorX.dll'))
-$assembly = [Reflection.Assembly]::LoadFrom($Application)
+$assembly = Import-TestApplicationAssembly $Application
 $binding = [Reflection.BindingFlags]::Public -bor [Reflection.BindingFlags]::NonPublic
 $catalogType = $assembly.GetType('FileInspectorX.Web.Catalog', $true)
 $constructor = $catalogType.GetConstructor(($binding -bor [Reflection.BindingFlags]::Instance), $null, [type[]]@([string]), $null)
@@ -255,7 +256,7 @@ try {
     $port = Reserve-Port
     $shutdownCatalog = Join-Path $scratch 'shutdown-catalog'
     $pwshExecutable = (Get-Process -Id $PID).Path
-    $shutdownService = Start-Service $pwshExecutable @('-NoProfile', '-File', $shutdownHost, '-Application', $application, '-Port', [string]$port, '-CatalogRoot', $shutdownCatalog)
+    $shutdownService = Start-Service $pwshExecutable @('-NoProfile', '-File', $shutdownHost, '-Application', $application, '-Port', [string]$port, '-CatalogRoot', $shutdownCatalog, '-AssemblyLoader', $assemblyLoader)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $client = Start-IncompleteUpload $port $shutdownService.token
     $null = Assert-ConnectionClosed $client $clock 15
