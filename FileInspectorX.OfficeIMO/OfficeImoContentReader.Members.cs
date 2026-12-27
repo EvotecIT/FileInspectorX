@@ -94,7 +94,7 @@ public sealed partial class OfficeImoContentReader
             });
         if (ordinals.Count == 0) return;
         using ArchiveReadBatch batch = archive.ReadMembers(ordinals, output.SelectedCapacity, ArchiveMemberStorage.Memory, token);
-        output.PayloadReadBytes = archive.ReadBytes;
+        output.PayloadReadBytes = archive.ResourceUsage.ExpandedBytes;
         output.DecompressionWorkBytes = batch.DecompressionWorkBytes;
         foreach (ArchiveReadMember member in batch.Members)
         {
